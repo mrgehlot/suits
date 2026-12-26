@@ -43,11 +43,11 @@ catch (e) { $('loadmsg').textContent = 'This browser could not start 3D graphics
 $('stage').append(renderer.domElement);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1, 0.3, 16000);
-const post = new Post(renderer), lens = { uniforms: post.u };
+const post = new Post(renderer), lens = { uniforms: post.u }; if (touch) post.u.uSharp.value = 0.8;
 /* Picture levels: size of the drawing, edge smoothing samples, contact shadows, reflections in the bay. Automatic starts from what the
    graphics card looks like and then moves up or down to hold a steady 60 frames a second. */
 const gpu = (() => { const g = renderer.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); return String(x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER)); })();
-const soft = /swiftshader|llvmpipe|software|basic render/i.test(gpu), LEVELS = touch ? [[0.7, 0, 0, 0], [0.9, 0, 0, 0], [1.1, 0, 1, 0], [1.35, 0, 1, 1], [1.6, 0, 1, 1], [1.9, 0, 1, 1], [2.2, 0, 1, 1], [2.2, 4, 1, 1]] : [[0.5, 0, 0, 0], [0.65, 0, 0, 0], [0.8, 0, 1, 0], [1, 0, 1, 1], [1.2, 0, 1, 1], [1.45, 0, 1, 1], [1.5, 4, 1, 1]], QUAL = { low: 1, medium: 3, high: touch ? 5 : 6 }; // the last one smooths edges in a way that makes the card prepare everything again, so automatic never switches to it
+const soft = /swiftshader|llvmpipe|software|basic render/i.test(gpu), LEVELS = touch ? [[1, 0, 0, 0], [1.25, 0, 0, 0], [1.5, 0, 1, 0], [1.75, 0, 1, 1], [2, 0, 1, 1], [2.25, 0, 1, 1], [2.5, 0, 1, 1], [2.5, 4, 1, 1]] : [[0.5, 0, 0, 0], [0.65, 0, 0, 0], [0.8, 0, 1, 0], [1, 0, 1, 1], [1.2, 0, 1, 1], [1.45, 0, 1, 1], [1.5, 4, 1, 1]], QUAL = { low: 1, medium: 3, high: touch ? 5 : 6 }; // the last one smooths edges in a way that makes the card prepare everything again, so automatic never switches to it
 BOOT.gpu = gpu; if (BOOT.careful) save.quality = 'auto';
 const GL = renderer.getContext(), LIMIT = window.__limit || (soft ? 6000 : 1500), later = ms => new Promise(r => setTimeout(r, ms));
 /* Waits until the graphics card has really finished, without blocking the page, and gives up if that takes too long. */
@@ -88,7 +88,7 @@ const resized = () => { resize(); if (G.ready && G.state === 'pause') G.render()
 await step(12, 'Raising the city');
 const sky = new Sky(renderer, scene); sky.set(save.time);
 const city = new City(scene);
-const setTime = t => { save.time = t; sky.set(t); city.update(HOME); sky.bake(G.actors ? G.actors() : []); };
+const setTime = t => { save.time = t; sky.set(t); if (touch) { U.uFog.value *= 0.7; renderer.toneMappingExposure *= 1.08; } city.update(HOME); sky.bake(G.actors ? G.actors() : []); };
 await step(60, 'Fitting the suit');
 await loadSheets(window.__manual ? undefined : [save.suit]).catch(e => { console.warn(e); save.suit = 'heron'; return loadSheets(['heron']); }); await step(66, 'Building the suit'); const suit = new Suit(cfg(save.suit)); scene.add(suit.root); suit.assembleT = 9; audio.setBody(suit.cfg.bulk);
 const fx = new FX(scene), war = new Combat(scene, fx), wreck = new Wreck(scene, city, sky, fx), people = new People(scene, fx), traffic = new Traffic(scene, city, fx);
@@ -96,9 +96,10 @@ scene.traverse(o => { if (o === sky.dome || o.isLight) o.layers.enable(MIRROR); 
 
 /* ---------- player ---------- */
 const HOME = V(0, DECK.y, DECK.z0 + 13);
+const TOUGH = 0.35; // how much of a hit gets through the armour; battles have their own numbers, HURT in battle.js
 const me = { p: HOME.clone().setY(HOME.y + 1), v: V(), yaw: 0, pitch: 0, face: 0, ground: true, hp: 100, en: 1, ammo: 6, reload: 0, alive: true, roll: 0, rollV: 0, bank: 0, T: V(), acc: V(), sway: V(), ctl: V(), push: V(0, -1, 0), lag: V(), w: V(), q: new THREE.Quaternion(), g: 1, charge: 0, lift: 0, fall: 0, squat: 0, crouch: 0, below: 0, beam: 0, heat: 0, side: 0, fly: 0, boost: false, down: 0,
   spin(dir, k) { me.w.add(V(dir.z, (Math.random() - 0.5) * 0.4, -dir.x).normalize().multiplyScalar(Math.min(9, k * 0.5))); if (me.ground && k > 6) { me.ground = false; me.lift = 0.1; } },
-  damage(n) { if (!me.alive || me.dg || G.mode === 'free' || G.mode === 'school') return; me.hp -= n; me.sinceHit = 0; G.hurt = 1; jolt(n * 0.03); sfx.hit(); if (me.hp <= 0) { me.hp = 0; me.alive = false; me.down = 0; fx.boom(me.p, 1.6, camera.position); note('Suit offline. Emergency systems are taking you home.', 4); } } };
+  damage(n, dir, share = TOUGH) { if (!me.alive || me.dg || G.mode === 'free' || G.mode === 'school') return; me.hp -= n * share; me.sinceHit = 0; G.hurt = Math.max(G.hurt || 0, clamp(n * share / 7, 0.25, 1)); jolt(n * 0.03); sfx.hit(); if (me.hp <= 0) { me.hp = 0; me.alive = false; me.down = 0; fx.boom(me.p, 1.6, camera.position); note('Suit offline. Emergency systems are taking you home.', 4); } } };
 const key = {}, mouse = { x: 0, y: 0, l: false, r: false, free: false }, stick = { x: 0, y: 0 };
 const aimDir = V(0, 0, 1), aimPt = V(), camPos = V();
 let camDist = 6.2, lockSet = [], lockT = 0, orbit = 0.5, orbitP = 0.06, zoom = 1;
@@ -504,7 +505,7 @@ function fly(dt) {
     if (me.tc && me.tc < 1) { fx.gather(mid, 1.1, suit.glowCol, 1 + me.tc * 5 | 0); fx.light(mid, suit.glowCol, 5 * me.tc * me.tc); fx.shake = Math.max(fx.shake, 0.09 * me.tc); }
     if (me.big > 0.03) {
       const dir = V().subVectors(aimPt, mid).normalize(), h = cast(mid, dir, 900), L = h ? h.t : 900, end = mid.clone().addScaledVector(dir, L); fx.beam(mid, end, suit.glowCol, me.big, fx.big, save.view ? 0.3 : 0.62);
-      for (const d of [...war.drones]) { const t = clamp(V().subVectors(d.p, mid).dot(dir), 0, L), q = mid.clone().addScaledVector(dir, t); if (q.distanceTo(d.p) < d.r + 2.4) { war.hurt(d, 520 * power * dt, camera.position); G.hitT = 0.1; } }
+      for (const d of [...war.drones]) { const t = clamp(V().subVectors(d.p, mid).dot(dir), 0, L), q = mid.clone().addScaledVector(dir, t); if (q.distanceTo(d.p) < d.r + 2.4) { war.hurt(d, 520 * power * dt, camera.position, 'lotus'); G.hitT = 0.1; } }
       const s0 = world.touch(mid, dir, L, 2); if (s0) { if (s0.man) world.shot(s0, 60, dir); else { traffic.hurt(s0.x, 400 * power * dt, dir.clone().multiplyScalar(4)); G.hitT = 0.1; } }
       G.blow = (G.blow || 0) - dt; if (h && end.y > SEA + 0.5) { if (h.b?.o) wreck.hurt(h.b.o, 1300 * power * dt, end, dir); if (G.blow <= 0) { G.blow = 0.16; fx.boom(end, 1.5, camera.position); world.boom(end, 8); fx.decal(end, h.n, 9, 1, h.b?.o); fx.debris(end, h.n.clone().multiplyScalar(12), 5, 1.4, collide, ['#8d8a83', '#77756f', '#a09a8e']); if (h.b?.o) { wreck.glass(end, dir, 12); sfx.rubble(far0(end)); } } }
       fx.lights[0].position.copy(end); fx.lights[0].color.copy(suit.glowCol); fx.lights[0].intensity = 420; fx.lights[1].position.copy(mid); fx.lights[1].color.copy(suit.glowCol); fx.lights[1].intensity = 5; fx.shake = Math.max(fx.shake, 0.3); if (!me.ground) me.v.addScaledVector(dir, -9 * dt);
@@ -512,7 +513,7 @@ function fly(dt) {
   }
   if (me.beam > 0.35) {
     const dir = V().subVectors(aimPt, src).normalize(), h = cast(src, dir, 700), e = war.ray(src, dir, h ? h.t : 700, 1), s0 = e ? null : world.touch(src, dir, h ? h.t : 700, 0.3), L = e ? e.t : s0 ? s0.t : h ? h.t : 700, end = src.clone().addScaledVector(dir, L); fx.beam(src, end, suit.glowCol, me.beam);
-    if (e) { war.hurt(e.d, 150 * power * dt, camera.position); G.hitT = 0.1; } if (s0) { if (s0.man) world.shot(s0, 40, dir); else { G.hitT = 0.1; traffic.hurt(s0.x, 130 * power * dt, V()); } } else if (!e && h?.b?.o) { wreck.hurt(h.b.o, 420 * power * dt, end, dir); if (Math.random() < dt * 16) { fx.debris(end, h.n.clone().multiplyScalar(5), 1, 0.9, collide, ['#8d8a83', '#77756f']); wreck.glass(end, dir, 3); } if (end.y < 60) people.scare(end, 24); } if (e || h || s0) { fx.spark(end, h && !e ? h.n : dir.clone().negate(), suit.glowCol, 3, 15); if (!e && !s0 && Math.random() < dt * 14 && end.y > SEA + 1) fx.decal(end, h.n, 2.2 + Math.random() * 2, 1, h.b?.o); fx.lights[0].position.copy(end); fx.lights[0].color.copy(suit.glowCol); fx.lights[0].intensity = 130; } fx.shake = Math.max(fx.shake, 0.07); me.v.addScaledVector(dir, -3 * dt);
+    if (e) { war.hurt(e.d, 150 * power * dt, camera.position, 'beam'); G.hitT = 0.1; } if (s0) { if (s0.man) world.shot(s0, 40, dir); else { G.hitT = 0.1; traffic.hurt(s0.x, 130 * power * dt, V()); } } else if (!e && h?.b?.o) { wreck.hurt(h.b.o, 420 * power * dt, end, dir); if (Math.random() < dt * 16) { fx.debris(end, h.n.clone().multiplyScalar(5), 1, 0.9, collide, ['#8d8a83', '#77756f']); wreck.glass(end, dir, 3); } if (end.y < 60) people.scare(end, 24); } if (e || h || s0) { fx.spark(end, h && !e ? h.n : dir.clone().negate(), suit.glowCol, 3, 15); if (!e && !s0 && Math.random() < dt * 14 && end.y > SEA + 1) fx.decal(end, h.n, 2.2 + Math.random() * 2, 1, h.b?.o); fx.lights[0].position.copy(end); fx.lights[0].color.copy(suit.glowCol); fx.lights[0].intensity = 130; } fx.shake = Math.max(fx.shake, 0.07); me.v.addScaledVector(dir, -3 * dt);
   } else fx.beam(src, src, suit.glowCol, 0);
   const ta = smooth(60, 170, spd) * (me.ground ? 0 : 1); ['tipL', 'tipR'].forEach((k, i) => fx.trails[i].push(suit.J[k].getWorldPosition(V()), ta, camera.position, suit.glowCol));
   const alt = me.p.y - surface(me.p.x, me.p.z); if (alt < 12 && spd > 35 && surface(me.p.x, me.p.z) <= SEA + 0.01) for (let i = 0; i < 4; i++) fx.smoke.emit(me.p.x + (Math.random() - 0.5) * 3, SEA + 0.3, me.p.z + (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 8 + me.v.x * 0.2, 4 + Math.random() * 7, (Math.random() - 0.5) * 8 + me.v.z * 0.2, 0.9, 0.5, 2.6, 0.85, 0.9, 0.95, 0.5 * (1 - alt / 12), 1, 12);
@@ -547,7 +548,7 @@ function fly(dt) {
   tgt.addScaledVector(right, me.sway2); if (!beside) tgt.add(me.lag); const back = look.clone().negate(), blk = cast(tgt, back, dist + 0.6);
   const need = blk ? Math.max(0.9, blk.t - 0.5) : dist; G.cd = lerp(G.cd ?? dist, need, damp(need < G.cd ? 22 : 3, dt)); if (blk) G.cd = Math.min(G.cd, Math.max(0.9, blk.t - 0.15)); camera.position.copy(tgt).addScaledVector(back, G.cd); camera.position.y = Math.max(camera.position.y, surface(camera.position.x, camera.position.z) + 0.4);
   const sh = calm || !save.shake ? 0 : fx.shake * 0.11, tq = G.t; camera.up.set(0, 1, 0); camera.lookAt(camera.position.clone().add(look)); if (sh > 0.001) { camera.position.addScaledVector(right, Math.sin(tq * 37) * sh).addScaledVector(V(0, 1, 0), Math.sin(tq * 43 + 1) * sh); camera.rotateZ(Math.sin(tq * 31) * sh * 0.12); } camera.rotateZ(calm ? 0 : -me.bank * 0.12 * me.fly);
-  const fov = 60 + fast * (calm ? 6 : 20) + rush * 24 + me.brk * 16, nr = clamp(G.cd * 0.35, 0.3, 2.2); camera.fov = lerp(camera.fov, fov, damp(3, dt)); camera.near = lerp(camera.near, nr, nr < camera.near ? 1 : damp(4, dt)); camera.updateProjectionMatrix(); lens.uniforms.uBlur.value = calm || !save.blur ? 0 : lerp(lens.uniforms.uBlur.value, fast * (boost ? 0.45 : 0.15) + rush * 0.7, damp(3, dt)); lens.uniforms.uWarp.value = save.blur ? rush + me.brk * 1.4 : 0; fx.streak(camera.position, me.v, me.ground ? 0 : calm ? 0 : smooth(130, WIDE, spd) ** 1.3, suit.glowCol);
+  const fov = 60 + fast * (calm ? 6 : 20) + rush * 24 + me.brk * 16, nr = clamp(G.cd * 0.35, 0.3, 2.2); camera.fov = lerp(camera.fov, fov, damp(3, dt)); camera.near = lerp(camera.near, nr, nr < camera.near ? 1 : damp(4, dt)); camera.updateProjectionMatrix(); lens.uniforms.uBlur.value = calm || !save.blur ? 0 : lerp(lens.uniforms.uBlur.value, (fast * (boost ? 0.45 : 0.15) + rush * 0.7) * (touch ? 0.25 : 1), damp(3, dt)); lens.uniforms.uWarp.value = save.blur ? rush + me.brk * 1.4 : 0; fx.streak(camera.position, me.v, me.ground ? 0 : calm ? 0 : smooth(130, WIDE, spd) ** 1.3, suit.glowCol);
   eyes(dt, right, f, fov);
   if (G.mode === 'gates') { const g = gates[G.gate]; if (G.running) G.time += dt; gates.forEach((m, i) => { m.visible = i >= G.gate; m.material = gateMat[i === G.gate ? 1 : 0]; });
     if (g && me.p.distanceTo(g.position) < 13.5) { G.running = true; sfx.ring(); fx.ring(g.position.clone(), me.v.lengthSq() > 1 ? me.v : aimDir, 26, 0.6, '#ffb48a', 1.2); G.gate++; me.en = Math.min(1, me.en + 0.3); if (G.gate === gates.length) { G.running = false; const best = !save.gate || G.time < save.gate; plug.tell('end', 'gates', { time: G.time, best }); if (best) save.gate = G.time; store(); note(`Finished in ${G.time.toFixed(1)} s${best ? ', your best yet' : ` (best ${save.gate.toFixed(1)} s)`}. Fly through the first gate to go again.`, 7); G.gate = 0; G.time = 0; } } }
@@ -589,7 +590,7 @@ G.update = dt => {
   if (G.state === 'menu') showroom(dt); else { if (camera.view) camera.clearViewOffset(); if (!room.busy) fly(dt); if (room.on) room.update(dt); else { war.update(dt, me, camera.position, G.t, G.mode === 'patrol' || !!plug.mode?.mode.waves); if (G.mode === 'school') teach(dt); if (G.mode === 'rampage') rampage(dt); if (me.load?.pull && !me.ground) me.v.y -= me.load.pull * dt; plug.update(dt); room.near(); } } room.door(dt); if (!room.on) streets(dt);
   G.hurt = Math.max(0, (G.hurt || 0) - dt * 2.5); lens.uniforms.uHurt.value = G.hurt; G.hitT = (G.hitT || 0) - dt; noteT -= dt; if (noteT <= 0) $('note').classList.remove('on');
   // the full copy up close, from further away on a computer that has speed to spare; the half metre between in and out stops it flipping
-  const full = touch ? 2.6 : (save.quality === 'auto' ? level : QUAL[save.quality] ?? 3) >= 4 ? 4.9 : 3.1; suit.detail(G.state === 'menu' || camera.position.distanceTo(suit.root.position) < full + (suit.near ? 0.5 : 0)); fx.update(dt, vh * renderer.getPixelRatio() / 2); hud();
+  const full = (save.quality === 'auto' ? level : QUAL[save.quality] ?? 3) >= 4 ? 4.9 : 3.1; suit.detail(G.state === 'menu' || camera.position.distanceTo(suit.root.position) < full + (suit.near ? 0.5 : 0)); fx.update(dt, vh * renderer.getPixelRatio() / 2); hud();
 };
 const sunV = V(), mid = V(), waveV = V();
 G.render = () => {
@@ -702,10 +703,13 @@ const warm = async () => {
     await step(90 + at, `Measuring picture size ${at + 1}`); level = at; resize(); let best = 1e9; for (let i = 0; i < 4; i++) { G.render(); best = Math.min(best, await finished(`measuring size ${at + 1}`)); } G.bench.push(Math.round(best * 10) / 10);
     if (at === 0 && best > LIMIT) halt(`the smallest picture took ${Math.round(best)} ms`); if (best > 13 && at) { level = at - 1; break; } if (best > 9 || at === LEVELS.length - 2) break;
   }
+  /* A phone's card runs slowly until there is steady work, so what is measured here says little. It starts with a clear picture and
+     tune() makes it smaller within seconds if frames come late. */
+  if (touch) { const ms = G.bench[0]; level = Math.max(level, ms < 25 ? 4 : ms < 45 ? 3 : 2); resize(); wait = 4; return; }
   top = Math.min(top, level + 1); resize(); wait = 6;
 };
 if (window.__manual) level = 3;
-let last = performance.now(), frames = 0, since = last, slow = 0, easy = 0, top = LEVELS.length - 2, tried = -1, wait = 6, from = null, fixed = false;
+let last = performance.now(), frames = 0, since = last, slow = 0, easy = 0, top = LEVELS.length - 2, tried = -1, wait = 6, from = null, fixed = false, pace = 0;
 function setLevel(n, w = 4) { level = clamp(n, 0, top); slow = easy = 0; wait = w; resize(); }
 /* Twice a second, and only in flight: a smaller picture when frames come late, a larger one after a long smooth stretch. */
 function tune(now) {
@@ -713,9 +717,10 @@ function tune(now) {
   frames++; const span = now - since; if (span < 500) return;
   const fps = G.fps = frames * 1000 / span; frames = 0; since = now; if (save.fps) put('fps', `${Math.round(fps)} fps`);
   if (save.quality !== 'auto' || document.hidden || G.state !== 'play' || fixed) return; if (wait > 0) { wait--; return; }
+  if (pace) { const was = pace; pace = 0; if (fps < was * 0.8) { top = level - 1; setLevel(top); return; } } // on a fast screen a larger picture can cost speed and still pass 57
   if (from && level <= from.level - 2) { if (fps < from.fps * 1.12) { fixed = true; setLevel(from.level); return; } from = null; } // a smaller picture did not help, so something else sets the pace (battery saving, for example)
-  if (fps < 54 && level > 0) { easy = 0; if (++slow >= 3) { from ||= { level, fps }; if (level === tried) { top = level - 1; from = null; } setLevel(level - 1); } } // a level that proved too heavy is not tried again
-  else { slow = 0; if (fps > 57) { from = null; if (level < top && ++easy >= 12) { tried = level + 1; setLevel(level + 1); } } }
+  if (fps < 54 && level > 0) { easy = 0; if (++slow >= 3) { from ||= { level, fps }; if (level === tried) { top = level - 1; from = null; } setLevel(level - (touch && fps < 40 ? 2 : 1)); } } // a level that proved too heavy is not tried again
+  else { slow = 0; if (fps > 57) { from = null; if (level < top && ++easy >= (touch ? 6 : 12)) { if (touch) pace = fps; tried = level + 1; setLevel(level + 1); } } }
 }
 /* If anything goes wrong, say so on the screen instead of standing still. */
 var told = 0; function trouble(e) { console.error(e); if (told++ || BOOT.stopped) return; const m = $('slow'); m.textContent = `Something went wrong, please send this line to whoever shared the game with you: ${e?.message || e} (${String(e?.stack || '').match(/\w+\.js[^)\s]*/)?.[0] || 'no place given'}; ${gpu})`; m.hidden = false; m.classList.add('always'); }

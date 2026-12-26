@@ -49,14 +49,14 @@ export class Combat {
   /* nearest drone hit by a ray */
   ray(o, d, max, pad = 0) { let best = null; for (const x of this.drones) { const t = tmp.subVectors(x.p, o).dot(d); if (t < 0 || t > max) continue; const q = o.distanceToSquared(x.p) - t * t; if (q < (x.r + pad) ** 2 && (!best || t < best.t)) best = { t, d: x }; } return best; }
 
-  hurt(d, dmg, cam) {
-    if (d.dead) return; if (d.guard) dmg = d.guard(dmg); d.hp -= dmg; if (dmg > 0) d.flash = 1;
+  hurt(d, dmg, cam, how) {
+    if (d.dead) return; if (d.guard) dmg = d.guard(dmg, how); d.hp -= dmg; if (dmg > 0) d.flash = 1;
     if (d.hp <= 0) { d.dead = true; this.drones.splice(this.drones.indexOf(d), 1); if (d.die?.()) { this.kills++; this.score += d.score; this.onKill?.(d); return; } d.g?.removeFromParent(); this.fx.boom(d.p, d.r * 0.9, cam); this.fx.debris(d.p, d.v, Math.round(6 + d.r * 3), d.r, collide); this.thump(d.p, cam); this.world.boom(d.p, 5 + d.r); this.shove(d.p, 10 + d.r * 5, 5 + d.r * 3); this.kills++; this.score += d.score; this.onKill?.(d); }
   }
   /* a blast wave pushes everything near it, falling off with distance */
   shove(p, rad, push) { for (const x of [...this.drones, this.me]) { if (!x || x.fixed) continue; const d = tmp.subVectors(x.p, p), L = d.length(); if (L > 0.1 && L < rad) { const k = push * (1 - L / rad) / (x.r > 4 ? 3 : 1); x.v.addScaledVector(d, k / L); x.spin?.(d, k); } } }
   thump(p, cam) { const L = p.distanceTo(cam); setTimeout(() => sfx.boom(L), Math.min(1500, L / 0.343)); }
-  blast(p, rad, dmg, cam) { this.shove(p, rad * 1.7, 24); for (const d of [...this.drones]) { const q = d.p.distanceTo(p); if (q < rad + d.r) this.hurt(d, dmg * (1 - 0.6 * clamp(q / (rad + d.r))), cam); } }
+  blast(p, rad, dmg, cam) { this.shove(p, rad * 1.7, 24); for (const d of [...this.drones]) { const q = d.p.distanceTo(p); if (q < rad + d.r) this.hurt(d, dmg * (1 - 0.6 * clamp(q / (rad + d.r))), cam, 'missile'); } }
 
   update(dt, me, cam, t, waves) {
     this.me = me;

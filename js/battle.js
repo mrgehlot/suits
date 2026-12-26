@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { Fighter, Body, SKILL, pilot, look, cleanName, V, cast, collide, surface, inside, SEA, clamp, damp } from './fighter.js';
 import { Link, clock } from './link.js';
 
-const ARENA = { c: V(-385, 0, 880), r: 250, top: 230 }, HURT = 0.3, FAST = 120, LONG = 240, GOAL = { 1: 5, 2: 8, 3: 12 }, MOST = 6; // HURT: what a weapon does to a suit, against what it does to a drone. FAST: top speed in m/s
+const ARENA = { c: V(-385, 0, 880), r: 250, top: 230 }, HURT = { palm: 0.08, bot: 0.055, missile: 0.07, beam: 0.08, lotus: 0.04 }, FAST = 120, LONG = 300, GOAL = { 1: 3, 2: 5, 3: 6 }, MOST = 6; // HURT: what a weapon does to a suit, against what it does to a drone; bot is the palm shot of a computer pilot. FAST: top speed in m/s
 const NUMBERS = ['speed', 'top', 'armour', 'missiles', 'blast', 'turn', 'beamK', 'drain'], NAMES = ['Kestrel', 'Merlin', 'Osprey', 'Harrier', 'Swift', 'Falcon'], OURS = '#7df2d6', THEIRS = '#ff7d5c';
 const R = () => Math.random() - 0.5, mmss = s => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`, t0 = V(), t1 = V();
 
@@ -18,7 +18,7 @@ class Battle {
   constructor(kit) {
     this.kit = kit; this.G = kit.G; for (const k of ['sfx', 'note', 'touch', 'SUITS', 'calm']) this[k] = kit[k]; this.arena = ARENA; this.on = false; this.all = new Map(); this.bodies = new Map(); this.spare = []; this.feed = []; this.hits = []; this.m = null;
     this.data = kit.data('battle', { against: 'pc', size: 1, skill: 'normal', name: '' }); if (!SKILL[this.data.skill]) this.data.skill = 'normal'; if (this.data.size !== 3) this.data.size = 1; if (!this.data.name) try { const p = JSON.parse(localStorage.getItem('stormglass-race') || '{}').pilot; if (p) this.data.name = cleanName(p[0].toUpperCase() + p.slice(1)); } catch {}
-    const me = kit.me, hurt = me.damage; this.raw = n => hurt.call(me, n); me.damage = (n, d) => { if (!this.on) return hurt.call(me, n, d); if (this.fighting && this.me && !(this.me.safe > 0)) this.raw(n); }; // knocks against walls come this way; shots come through take()
+    const me = kit.me, hurt = me.damage; this.raw = n => hurt.call(me, n, null, 1); me.damage = (n, d) => { if (!this.on) return hurt.call(me, n, d); if (this.fighting && this.me && !(this.me.safe > 0)) hurt.call(me, n, d); }; // knocks against walls come this way; shots come through take()
     /* The city holds still during a battle: a building that fell on one screen and stood on another would be cover for only one of them. */
     const { wreck, world, people } = kit, wh = wreck.hurt.bind(wreck), tc = world.touch, pu = people.update.bind(people); wreck.hurt = (...a) => this.on ? false : wh(...a); world.touch = (...a) => this.on ? null : tc(...a); people.update = (...a) => { if (!this.on) pu(...a); };
     this.wall();
@@ -66,7 +66,7 @@ class Battle {
 
   /* ---------- damage ---------- */
   /* n: what the weapon says it does. `by` is always a pilot this device speaks for. */
-  hit(by, f, n) { if (!this.fighting || !f.alive || by.team === null || by.team === f.team || f.safe > 0 || f.dodging) return; if (by === this.me) this.landed = 0.2; n *= HURT; if (f.mine) return this.take(f, n, by.id); const e = by.led[f.id]; if (e && e[0] === f.life) e[1] = Math.round((e[1] + n) * 100) / 100; else by.led[f.id] = [f.life, Math.round(n * 100) / 100]; }
+  hit(by, f, n, how) { if (!this.fighting || !f.alive || by.team === null || by.team === f.team || f.safe > 0 || f.dodging) return; if (by === this.me) this.landed = 0.2; n *= HURT[how] || HURT.palm; if (f.mine) return this.take(f, n, by.id); const e = by.led[f.id]; if (e && e[0] === f.life) e[1] = Math.round((e[1] + n) * 100) / 100; else by.led[f.id] = [f.life, Math.round(n * 100) / 100]; }
   take(f, n, from) {
     if (!this.fighting || !f.alive || f.safe > 0 || f.dodging) return; f.last = { from, t: clock() }; const by = this.all.get(from);
     if (f === this.me) { this.raw(n); if (by) { const h = this.hits.find(q => q.f === by); if (h) h.t = 0; else this.hits.push({ f: by, t: 0 }); } this.fallen(); } else { f.hp -= n; f.since = 0; if (Math.random() < n * 0.12) this.kit.fx.spark(f.p, t0.set(R(), 0.4, R()).normalize(), '#ffc27a', 5, 8); if (f.hp <= 0) this.fell(f); }
@@ -154,7 +154,7 @@ class Battle {
     void war;
   }
   /* what the player's weapons can hit; the display marks these pilots itself */
-  target(f, on) { const w = this.kit.war; if (on && !f.tgt) f.tgt = w.add({ name: f.name, hp: f.max, r: 1.5, p: f.p, v: f.v, fixed: true, quiet: true, hidden: true, think() {}, f, guard: n => { this.hit(this.me, f, n); return 0; } }); else if (!on && f.tgt) { f.tgt.dead = true; w.drones = w.drones.filter(d => d !== f.tgt); f.tgt = null; } }
+  target(f, on) { const w = this.kit.war; if (on && !f.tgt) f.tgt = w.add({ name: f.name, hp: f.max, r: 1.5, p: f.p, v: f.v, fixed: true, quiet: true, hidden: true, think() {}, f, guard: (n, how) => { this.hit(this.me, f, n, how); return 0; } }); else if (!on && f.tgt) { f.tgt.dead = true; w.drones = w.drones.filter(d => d !== f.tgt); f.tgt = null; } }
 
   /* ---------- shots of the others ---------- */
   /* A picture of a shot that was judged on another device: it lights up and hits walls, and does nothing else. */
@@ -162,8 +162,8 @@ class Battle {
   missile(f, T) { const w = this.kit.war, b = this.bodies.get(f.id); if (!b?.key) return null; const o = b.s.J.shR.getWorldPosition(V()), d = t1.subVectors(T ? T.p : f.aim, o).normalize().multiplyScalar(0.7); d.y += 0.6; const t = T === this.me ? this.meT ||= (q => ({ p: q.p, v: q.v, get dead() { return !q.alive; } }))(this.kit.me) : T && { p: T.p, v: T.v, get dead() { return !T.alive; } }; w.missile(o, d.normalize(), t, f.aim); const m = w.missiles.at(-1); m.v.add(f.v); m.mild = true; m.foeOf = T; this.sfx.far('missile', o.distanceTo(this.kit.camera.position), { v: 0.8 }); return m; }
   echo(f) { const s = f.news; f.news = null; for (const i of [0, 1]) for (let k = Math.min(2, s[i] - f.shots[i]); k-- > 0;) this.bolt(f, i, null, f.bot ? 300 : 420, 8); for (let k = Math.min(6, s[2] - f.shots[2]); k-- > 0;) { let T = null, best = 25; for (const o of this.enemies(f)) { const L = o.p.distanceTo(f.aim); if (L < best) { best = L; T = o; } } this.missile(f, T); } f.shots = s; }
   /* and those of computer pilots, which this device judges */
-  botShot(f, hand, T, S, L) { const b = this.bodies.get(f.id); f.shots[hand]++; if (!b?.key) return; const o = b.palm(hand), at = V().copy(T.p).addScaledVector(T.v, L / 300 * S.lead).add(t0.set(R(), R(), R()).multiplyScalar(S.miss * (0.7 + L * 0.02))), s = this.bolt(f, hand, at.sub(o).normalize(), 300, this.SUITS[f.look.id].blast); if (s) { s.prey = { p: T.p, r: 1.5, hurt: d => this.hit(f, T, d) }; s.dmg = this.SUITS[f.look.id].blast; } }
-  botMissile(f, T) { f.shots[2]++; const m = this.missile(f, T); if (m) m.land = q => { for (const o of this.enemies(f)) { const L = o.p.distanceTo(q); if (L < 14.5) this.hit(f, o, 85 * (1 - 0.6 * Math.min(1, L / 14.5))); } }; }
+  botShot(f, hand, T, S, L) { const b = this.bodies.get(f.id); f.shots[hand]++; if (!b?.key) return; const o = b.palm(hand), at = V().copy(T.p).addScaledVector(T.v, L / 300 * S.lead).add(t0.set(R(), R(), R()).multiplyScalar(S.miss * (0.7 + L * 0.02))), s = this.bolt(f, hand, at.sub(o).normalize(), 300, this.SUITS[f.look.id].blast); if (s) { s.prey = { p: T.p, r: 1.5, hurt: d => this.hit(f, T, d, 'bot') }; s.dmg = this.SUITS[f.look.id].blast; } }
+  botMissile(f, T) { f.shots[2]++; const m = this.missile(f, T); if (m) m.land = q => { for (const o of this.enemies(f)) { const L = o.p.distanceTo(q); if (L < 14.5) this.hit(f, o, 85 * (1 - 0.6 * Math.min(1, L / 14.5)), 'missile'); } }; }
 
   /* ---------- the screen ---------- */
   goal() { const m = this.m; return this.problem ? 'Not connected' : !this.solo && !this.seat ? 'Connecting' : !m || m.st === 'warm' ? 'Waiting for players' : `First to ${m.goal}`; }
@@ -205,7 +205,7 @@ export default kit => {
       const inp = row.querySelector('input'); inp.value = D.name; inp.addEventListener('input', () => { D.name = cleanName(inp.value); kit.store(); }); row.addEventListener('click', e => { const b = e.target.closest('[data-pick]'); if (!b) return; e.stopPropagation(); kit.sfx.click(); D[b.dataset.pick] = b.dataset.pick === 'size' ? +b.dataset.to : b.dataset.to; kit.store(); document.getElementById('modetext').textContent = MODE.text + picker(); });
     }
     for (const b of row.querySelectorAll('[data-pick]')) b.setAttribute('aria-checked', String(D[b.dataset.pick]) === b.dataset.to); const pc = D.against === 'pc'; row.querySelector('label').hidden = pc;
-    return pc ? (D.size === 1 ? 'One computer pilot against you. First to 5 wins.' : 'You and two computer pilots against three others. First to 12 wins.') : D.size === 1 ? 'Everyone in your crew who launches this meets in one match. With more than two players it grows into teams.' : 'Everyone in your crew who launches this meets in one match. Computer pilots fill the empty places.';
+    return pc ? (D.size === 1 ? `One computer pilot against you. First to ${GOAL[1]} wins.` : `You and two computer pilots against three others. First to ${GOAL[3]} wins.`) : D.size === 1 ? 'Everyone in your crew who launches this meets in one match. With more than two players it grows into teams.' : 'Everyone in your crew who launches this meets in one match. Computer pilots fill the empty places.';
   };
   const MODE = { name: 'Team battle', short: 'Battle', text: '', more: picker };
   return { id: 'battle', mode: MODE, start: () => B.start(), stop: () => B.stop(), update: dt => B.update(dt), hud: h => B.hud(h), goal: () => B.goal(), key: e => { if (!B.on || e.code !== 'KeyG' && e.code !== 'Tab') return false; if (e.code === 'KeyG') kit.note('You stay in the suit during a battle', 1.4); return true; },

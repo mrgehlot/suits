@@ -34,8 +34,8 @@ export class Post {
       void main(){ gl_FragColor=vec4((B(vec2(-1.,-1.))+B(vec2(1.,-1.))+B(vec2(-1.,1.))+B(vec2(1.,1.)))*.25,1.); }`);
     this.down = pass({ t: tex(), uPx: v2() }, `uniform sampler2D t; uniform vec2 uPx; void main(){ vec3 c=texture2D(t,vUv).rgb*4.; for(int i=0;i<4;i++) c+=texture2D(t,vUv+vec2(i<2?-1.:1.,(i&1)==0?-1.:1.)*uPx).rgb; gl_FragColor=vec4(c/8.,1.); }`);
     this.up = pass({ t: tex(), uPx: v2(), uK: { value: 1 } }, `uniform sampler2D t; uniform vec2 uPx; uniform float uK; void main(){ vec3 c=vec3(0.); for(int i=0;i<4;i++){ vec2 s=vec2(i<2?-1.:1.,(i&1)==0?-1.:1.); c+=texture2D(t,vUv+s*uPx).rgb*2.+texture2D(t,vUv+(i<2?vec2(s.y,0.):vec2(0.,s.y))*uPx*2.).rgb; } gl_FragColor=vec4(c/12.*uK,1.); }`, { blending: THREE.AdditiveBlending, transparent: true });
-    this.final = pass({ t: { value: this.scene.texture }, tGlow: { value: this.glow[0].texture }, tAO: { value: this.aoB.texture }, uPx: v2(), uOn: { value: 1 }, uEdge: { value: 1 }, uRay: { value: 0.5 }, uBlur: { value: 0 }, uWarp: { value: 0 }, uHurt: { value: 0 }, uWave: { value: new THREE.Vector4() }, uCrack: { value: 0 }, uTime: U.uTime, uSunCol: U.uSunCol }, `
-      uniform vec4 uWave; uniform float uCrack; uniform sampler2D t,tGlow,tAO; uniform vec2 uPx; uniform vec3 uSunCol; uniform float uOn,uEdge,uRay,uBlur,uWarp,uHurt,uTime; ${SAFE}
+    this.final = pass({ t: { value: this.scene.texture }, tGlow: { value: this.glow[0].texture }, tAO: { value: this.aoB.texture }, uPx: v2(), uOn: { value: 1 }, uEdge: { value: 1 }, uRay: { value: 0.5 }, uBlur: { value: 0 }, uWarp: { value: 0 }, uHurt: { value: 0 }, uWave: { value: new THREE.Vector4() }, uCrack: { value: 0 }, uSharp: { value: 0 }, uTime: U.uTime, uSunCol: U.uSunCol }, `
+      uniform vec4 uWave; uniform float uCrack,uSharp; uniform sampler2D t,tGlow,tAO; uniform vec2 uPx; uniform vec3 uSunCol; uniform float uOn,uEdge,uRay,uBlur,uWarp,uHurt,uTime; ${SAFE}
       float L(vec3 c){ float l=dot(c,vec3(.3,.6,.1)); return sqrt(l/(1.+l)); }
       /* A pressure wave bends the picture: uWave is its middle, radius and strength, uCrack breaks the air inside it into splinters for a moment. */
       vec2 h2(vec2 p){ p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3))); return fract(sin(p)*43758.5453); }
@@ -48,7 +48,8 @@ export class Post {
         if(uBlur*r>.012){ vec3 b=vec3(0.); for(int i=0;i<6;i++){ float q=(float(i)+o)/6.; b+=S(u-d*q*uBlur*r*.55)*(1.+uWarp*vec3(q-.5,0.,.5-q)*1.5); } c=b/6.; }
         else if(uEdge>.5&&uWave.w<=0.){ float m=L(c), a=L(S(vUv+vec2(-.5,-.5)*uPx)), b=L(S(vUv+vec2(.5,-.5)*uPx)), e=L(S(vUv+vec2(-.5,.5)*uPx)), f=L(S(vUv+vec2(.5,.5)*uPx)); float lo=min(m,min(min(a,b),min(e,f))), hi=max(m,max(max(a,b),max(e,f)));
           if(hi-lo>max(.025,hi*.09)){ vec2 g=vec2(-((a+b)-(e+f)),(a+e)-(b+f)); g=clamp(g/(min(abs(g.x),abs(g.y))+max((a+b+e+f)*.03,.008)),-8.,8.)*uPx;
-            vec3 p=.5*(S(vUv+g*(-1./6.))+S(vUv+g*(1./6.))), q=p*.5+.25*(S(vUv-g*.5)+S(vUv+g*.5)); float k=L(q); c=k<lo||k>hi?p:q; } }
+            vec3 p=.5*(S(vUv+g*(-1./6.))+S(vUv+g*(1./6.))), q=p*.5+.25*(S(vUv-g*.5)+S(vUv+g*.5)); float k=L(q); c=k<lo||k>hi?p:q; }
+          c*=1.+uSharp*clamp((m-(a+b+e+f)*.25)/max(m,.06),-.3,.3)*(hi-lo>.25?.4:1.); } // phones: small detail stands out against its surroundings
         c+=(c*1.1+vec3(.05,.06,.07))*lit; c+=vec3(.10,.17,.25)*uWarp*exp(-r*26.);
         if(uOn>.5){ vec2 s=texture2D(tAO,vUv).rg; c*=mix(s.r,1.,smoothstep(1.,3.,dot(c,vec3(.3,.6,.1)))); c+=uSunCol*s.g*uRay; }
         c+=texture2D(tGlow,vUv).rgb*.42; gl_FragColor=vec4(c,1.);
