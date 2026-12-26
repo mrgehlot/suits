@@ -3,16 +3,22 @@
    nothing else. A lost message therefore never matters, because the next one says it all again.
    What arrives comes from another device and may be anything, so read() lets through only what makes sense. */
 const PROTO = 1, ROOM = 'battle-1', late = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms, undefined))]);
+/* A room's name as people type it, and as it travels: capitals, spaces and signs make no difference, so "Red Falcon" and "red-falcon"
+   are one room. The room service takes only plain letters, so any other alphabet travels as a number made from the name. */
+export const roomKey = s => [...String(s ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '')].slice(0, 24).join('');
+export const roomName = s => [...String(s ?? '').normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}' _-]/gu, '').replace(/\s+/g, ' ').trimStart()].slice(0, 24).join('');
+const wire = k => { if (/^[a-z0-9]+$/.test(k)) return k; let a = 5381, b = 52711; for (const c of k) { const n = c.codePointAt(0); a = Math.imul(a, 33) ^ n; b = Math.imul(b, 31) + n | 0; } return `x_${(a >>> 0).toString(36)}_${(b >>> 0).toString(36)}`; };
 export const clock = () => performance.now() / 1000;
 
 export class Link {
-  constructor() { this.hall = null; this.why = ''; this.heard = new Map(); this.me = null; this.lost = 0; this.dead = false; }
+  /* key: a room's name through roomKey(), or '' for the place where everyone meets */
+  constructor(key = '') { this.room = key ? `${ROOM}-${wire(key)}` : ROOM; this.hall = null; this.why = ''; this.heard = new Map(); this.me = null; this.lost = 0; this.dead = false; }
   /* '' when connected, or the reason in plain words. */
   async open() {
     try {
       const room = await late(window.claude?.use ? window.claude.use('room') : Promise.resolve(null), 15000); if (this.dead) return 'closed';
       if (!room) return 'This page cannot reach other players here. Reload the page and try again.';
-      const hall = await late(room.join(ROOM), 12000); if (this.dead) { hall?.leave(); return 'closed'; } if (!hall) return 'The connection to other players is taking too long. Try again in a moment.'; this.hall = hall;
+      const hall = await late(room.join(this.room), 12000); if (this.dead) { hall?.leave(); return 'closed'; } if (!hall) return 'The connection to other players is taking too long. Try again in a moment.'; this.hall = hall;
       for (let i = 0; i < 40 && !this.self(); i++) await new Promise(r => setTimeout(r, 100)); if (this.dead) return 'closed'; return this.self() ? '' : 'The connection to other players did not start. Try again in a moment.';
     } catch (e) { return e?.code === 'limit_reached' ? 'Too many people are connected right now. Try again later.' : e?.code === 'not_granted' || e?.code === 'not_permitted' ? 'This device cannot join live play.' : 'The connection to other players failed. Try again in a moment.'; }
   }

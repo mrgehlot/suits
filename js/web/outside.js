@@ -1,7 +1,8 @@
 /* What the game asks of the page it lives on, for a page of its own: `room` (hearing the other players in a battle) and `db`
    (the shared race board). There is no server. The players' browsers talk to each other directly over WebRTC; public Nostr
    relays only introduce them, and see nothing but encrypted greetings (Trystero does that part, see trystero.js).
-   Players meet when they have the same crew code, which is in the link they were sent: .../#crew=abcd2345 */
+   Players meet when they have the same crew code, which is in the link they were sent: .../#crew=abcd2345
+   A battle in a room with a name is apart from the crews: everyone who types that name meets there. A link .../#room=name leads to it. */
 const CREW = 'stormglass-crew', BOARD = 'stormglass-board', APP = 'stormglass-flying-suits-1', $ = id => document.getElementById(id);
 const get = k => { try { return localStorage.getItem(k); } catch { return null; } }, put = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const tidy = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24), wait = ms => new Promise(r => setTimeout(r, ms));
@@ -9,38 +10,46 @@ const fresh = () => [...crypto.getRandomValues(new Uint8Array(10))].map(n => 'ab
 
 const root = document.documentElement, ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), installed = navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
 const inLink = () => tidy(new URLSearchParams(location.hash.slice(1)).get('crew')) || tidy(new URLSearchParams(location.search).get('crew'));
+const invited = new URLSearchParams(location.hash.slice(1)).get('room') || new URLSearchParams(location.search).get('room') || '';
 let crew = inLink() || tidy(get(CREW)) || fresh();
 /* The code stays in the address, so that a copied address or an icon on the Home Screen leads to the same friends. A Home Screen
    icon on an iPhone keeps nothing the browser has stored, only the address, and the part after ? is sure to be in it. */
 const keep = () => { put(CREW, crew); history.replaceState(null, '', location.pathname + (ios ? `?crew=${crew}` : `#crew=${crew}`)); };
 keep();
-addEventListener('hashchange', () => { const c = inLink(); if (c && c !== crew) location.reload(); });
+/* For the battle's menu: the room this page was opened for, and the link that opens one. The link leaves the crew code out, so that a room can be given to anyone. */
+window.stormglassPage = { room: invited.slice(0, 40), link: name => `${location.origin}${location.pathname}#room=${encodeURIComponent(name)}` };
+addEventListener('hashchange', () => { const c = inLink(); if (c && c !== crew || new URLSearchParams(location.hash.slice(1)).get('room')) location.reload(); });
 
-/* ---------- the one connection, shared by battles and the race board ---------- */
-let net = null;
-function connect() {
-  return net ||= (async () => {
-    const T = await import('./trystero.js'), room = T.joinRoom({ appId: APP, password: crew, identity: 'none', relayConfig: { warnOnRelayFailure: false } }, 'crew');
-    const { peerId } = await room.getSelf(), pose = room.makeAction('pose'), runs = room.makeAction('runs'), N = { room, id: peerId, pose, runs, fast: new Map(), hear: () => {}, left: () => {} };
-    const open = p => {
-      /* Positions go over a channel of their own that never repeats a lost message: the next one says it all again. */
-      const c = room.getPeers()[p]?.connection; if (!c || N.fast.has(p)) return;
-      try { const d = c.createDataChannel('pose', { negotiated: true, id: 901, ordered: false, maxRetransmits: 0 }); N.fast.set(p, d); d.onmessage = e => { if (typeof e.data === 'string' && e.data.length < 8192) try { N.hear(p, JSON.parse(e.data)); } catch {} }; } catch (e) { console.warn('No fast channel', e.message); }
-    };
-    pose.onMessage((d, { peerId: p }) => N.hear(p, d)); runs.onMessage((d, { peerId: p }) => board.merge(d, p));
-    room.onPeerJoin(({ peerId: p }) => { open(p); board.greet(p); N.joined?.(p); });
-    room.onPeerLeave(({ peerId: p }) => { N.fast.delete(p); N.left(p); });
-    room.onError(e => console.warn('Connection:', e.code));
-    N.tell = m => { const t = JSON.stringify(m), slow = []; for (const p of Object.keys(room.getPeers())) { const d = N.fast.get(p); if (d?.readyState === 'open') { if (d.bufferedAmount < 16384) try { d.send(t); } catch {} } else slow.push(p); } if (slow.length) pose.send(m, { target: slow }).catch(() => {}); };
-    /* True once there is somebody to talk to, or at least a relay that can introduce us. */
-    N.up = () => Object.keys(room.getPeers()).length > 0 || Object.values(T.getRelaySockets()).some(s => s?.readyState === 1);
-    return N;
-  })().catch(e => { net = null; throw e; });
+/* ---------- the connections: the crew's, shared by battles and the race board, and one for the battle room with a name ---------- */
+let net = null; const named = new Map(); let shut = 0; // one named room at a time; it stays open for half a minute after a battle, so that a restart is quick
+const drop = k => { const p = named.get(k); named.delete(k); p?.then(N => N.room.leave()).catch(() => {}); };
+function connect(name = '') {
+  if (!name) return net ||= meet('', `crew-${crew}`, crew, 901).catch(e => { net = null; throw e; });
+  clearTimeout(shut); for (const k of [...named.keys()]) if (k !== name) drop(k);
+  /* Two friends of one crew may share one connection for both, so the fast channel needs a number of its own. */
+  if (!named.has(name)) named.set(name, meet(name, `room-${name}`, `room ${name}`, 903 + [...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 119, 7)).catch(e => { named.delete(name); throw e; })); return named.get(name);
+}
+async function meet(name, id, password, channel) {
+  const T = await import('./trystero.js'), room = T.joinRoom({ appId: APP, password, identity: 'none', relayConfig: { warnOnRelayFailure: false } }, id);
+  const { peerId } = await room.getSelf(), pose = room.makeAction('pose'), runs = room.makeAction('runs'), N = { room, id: peerId, pose, runs, fast: new Map(), hear: () => {}, left: () => {} };
+  const open = p => {
+    /* Positions go over a channel of their own that never repeats a lost message: the next one says it all again. */
+    const c = room.getPeers()[p]?.connection; if (!c || N.fast.has(p)) return;
+    try { const d = c.createDataChannel('pose', { negotiated: true, id: channel, ordered: false, maxRetransmits: 0 }); N.fast.set(p, d); d.onmessage = e => { if (typeof e.data === 'string' && e.data.length < 8192) try { N.hear(p, JSON.parse(e.data)); } catch {} }; } catch (e) { console.warn('No fast channel', e.message); }
+  };
+  pose.onMessage((d, { peerId: p }) => N.hear(p, d)); if (!name) runs.onMessage((d, { peerId: p }) => board.merge(d, p));
+  room.onPeerJoin(({ peerId: p }) => { open(p); if (!name) board.greet(p); N.joined?.(p); });
+  room.onPeerLeave(({ peerId: p }) => { try { N.fast.get(p)?.close(); } catch {} N.fast.delete(p); N.left(p); });
+  room.onError(e => console.warn('Connection:', e.code));
+  N.tell = m => { const t = JSON.stringify(m), slow = []; for (const p of Object.keys(room.getPeers())) { const d = N.fast.get(p); if (d?.readyState === 'open') { if (d.bufferedAmount < 16384) try { d.send(t); } catch {} } else slow.push(p); } if (slow.length) pose.send(m, { target: slow }).catch(() => {}); };
+  /* True once there is somebody to talk to, or at least a relay that can introduce us. */
+  N.up = () => Object.keys(room.getPeers()).length > 0 || Object.values(T.getRelaySockets()).some(s => s?.readyState === 1);
+  return N;
 }
 
 /* ---------- battles ---------- */
 const room = { async join(name) {
-  const N = await connect(); for (let i = 0; i < 100 && !N.up(); i++) await wait(100); if (!N.up()) throw new Error('no relay answers');
+  const own = name.startsWith('battle-1-') ? name.slice(9) : '', N = await connect(own); for (let i = 0; i < 100 && !N.up(); i++) await wait(100); if (!N.up()) throw new Error('no relay answers');
   const others = new Map(); let mine = null, n = 0, on = true, list = null; const start = performance.now(), post = () => { if (on) N.tell({ r: name, n: ++n, p: mine }); }, beat = setInterval(() => { post(); for (const [k, o] of others) if (performance.now() - o.at > 6000) { others.delete(k); list = null; } }, 1000);
   N.hear = (p, m) => { if (!on || m?.r !== name || !Number.isFinite(m.n)) return; const o = others.get(p); if (m.bye) { others.delete(p); list = null; return; } if (o && m.n <= o.n && m.n > o.n - 1000) return; others.set(p, { n: m.n, at: performance.now(), presence: m.p && typeof m.p === 'object' ? m.p : {} }); list = null; };
   N.left = p => { others.delete(p); list = null; }; N.joined = post;
@@ -48,7 +57,7 @@ const room = { async join(name) {
     peers: () => list ||= [{ peer: N.id, sameTab: true, isMe: true, kind: 'viewer', presence: mine || {} }, ...[...others].map(([k, o]) => ({ peer: k, sameTab: false, isMe: false, kind: 'viewer', presence: o.presence }))],
     connected: () => navigator.onLine !== false,
     async presence(p) { mine = { ...mine, ...p }; if (mine.s === null) delete mine.s; list = null; post(); },
-    async leave() { if (!on) return; on = false; clearInterval(beat); N.hear = () => {}; N.left = () => {}; N.joined = null; for (let i = 0; i < 3; i++) N.tell({ r: name, n: ++n, bye: true }); },
+    async leave() { if (!on) return; on = false; clearInterval(beat); N.hear = () => {}; N.left = () => {}; N.joined = null; for (let i = 0; i < 3; i++) N.tell({ r: name, n: ++n, bye: true }); if (own) { clearTimeout(shut); shut = setTimeout(drop, 30000, own); } },
   };
 } };
 
