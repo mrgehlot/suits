@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stormglass (sounds by elevenlabs.io)</title>
+<meta name="description" content="A flying armoured suit game for the browser.">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Stormglass"><meta name="theme-color" content="#000000">
+<link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@400;500;600;700&family=Saira+Extra+Condensed:wght@700&display=swap">
+<style>
+:root{color-scheme:dark;--ink:#f3efe2;--dim:#c6c8bf;--bg:#10292e;--panel:rgba(14,38,43,.9);--field:#1c4249;--hot:#ff7d5c}
+*{box-sizing:border-box;min-width:0}
+html{background:#000}body{background:var(--bg)}html,body{height:100%;margin:0;overflow:hidden;color:var(--ink);font:500 16px/1.45 Saira,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+#stage,#hud{position:fixed;inset:0}#stage{touch-action:none}#stage canvas{display:block}#hud{width:100%;height:100%;pointer-events:none}
+h1,h2{font-family:"Saira Extra Condensed",Saira,sans-serif;line-height:.95;margin:0}h1{font-size:clamp(44px,6vw,68px)}h2{font-size:40px}p{margin:0}
+button,select{font:inherit;color:inherit;border:0;border-radius:4px;background:var(--field);min-height:44px;padding:0 14px;cursor:pointer}
+button:hover{filter:brightness(1.15)}:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.main{background:var(--hot);color:#25100a;font-weight:700;font-size:20px;min-height:54px;width:100%}
+#load{position:fixed;inset:0;z-index:9;background:var(--bg);display:grid;place-content:center;justify-items:start;gap:14px;padding:24px;width:100%}#load p{max-width:46ch}#load [hidden]{display:none}
+#load div{height:6px;background:var(--field);width:min(340px,80vw)}#bar{display:block;height:100%;width:4%;background:var(--hot);transition:width .3s}
+#panel{position:fixed;left:0;top:0;bottom:0;width:min(400px,40vw);background:var(--panel);display:flex;flex-direction:column}
+#scroll{overflow-y:auto;padding:24px 24px 16px;display:grid;gap:18px;flex:1;align-content:start}
+#foot{padding:14px 24px 20px;display:grid;gap:10px;background:#0c2227}
+[data-state=play] #panel,[data-state=pause] #panel{display:none}
+#suits{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+#suits button{padding:0 0 8px;text-align:left;overflow:hidden;line-height:1.2}#suits span{display:block;padding:6px 10px 0;font-weight:600}#suits small{display:block;color:var(--dim);font-size:13px;font-weight:500}
+#suits b{display:grid;place-items:center;height:40px}#suits button[aria-busy]{opacity:.55;cursor:progress}#suits b i{width:15px;height:26px;clip-path:polygon(50% 0,100% 40%,50% 100%,0 40%)}
+[aria-checked=true],[aria-pressed=true]{box-shadow:inset 0 0 0 3px var(--ink)}
+.stat{display:grid;grid-template-columns:100px 1fr;align-items:center;gap:10px;font-size:14px}.stat i{height:6px;background:linear-gradient(var(--ink),var(--ink)) 0/var(--v) 100% no-repeat var(--field)}
+fieldset{border:0;padding:0;margin:0 0 16px}legend{padding:0 0 6px;font-weight:600}
+.sw{display:grid;grid-template-columns:repeat(auto-fill,minmax(38px,1fr));gap:6px}.sw button,.any{min-height:38px;padding:0}.sw [aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--bg),0 0 0 3px var(--ink)}
+.any{border-radius:4px;overflow:hidden;background:conic-gradient(#e55,#ed5,#5d7,#5ce,#66e,#d5c,#e55)}.any input{opacity:0;width:100%;height:38px;cursor:pointer}
+.schemes{display:grid;gap:6px}.schemes button{display:flex;align-items:center;gap:10px;text-align:left}.schemes i{width:46px;height:20px;border-radius:3px;flex:none}
+.seg{display:flex;flex-wrap:wrap;gap:6px}.seg button{flex:1 1 auto}.plain{background:none;text-decoration:underline;padding:0}
+summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center;justify-content:space-between}summary::after{content:"+";font-size:24px}details[open] summary::after{content:"\2212"}
+dl{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;margin:0;font-size:15px}dt{font-weight:600}dd{margin:0;color:var(--dim)}
+#read{position:fixed;left:24px;bottom:20px;display:flex;gap:26px;pointer-events:none;text-shadow:0 1px 5px rgba(0,0,0,.65)}
+#read div{font-size:14px}#read b{display:block;font:700 40px/1 "Saira Extra Condensed",Saira,sans-serif;font-variant-numeric:tabular-nums}
+#goal{position:fixed;left:24px;top:16px;font-weight:600;white-space:pre;pointer-events:none;text-shadow:0 1px 5px rgba(0,0,0,.65)}
+#note{position:fixed;left:50%;top:21%;transform:translateX(-50%);width:max-content;max-width:min(560px,86vw);text-align:center;font-weight:600;font-size:20px;padding:8px 18px;background:rgba(14,38,43,.78);border-radius:4px;opacity:0;transition:opacity .3s;pointer-events:none}#note.on{opacity:1}
+#pausebtn{position:fixed;right:16px;top:14px;background:rgba(14,38,43,.75)}
+#read,#goal,#note,#pausebtn,#touch,#hints,#fps,#coach{visibility:hidden}[data-state=play] :is(#read,#goal,#note,#pausebtn,#hints,#fps,#coach.on){visibility:visible}[data-state=play][data-view="2"] :is(#read,#hints){visibility:hidden}[data-state=play][data-view="2"] #goal{left:50%;top:auto;bottom:9.5%;transform:translateX(-50%)}.nohud :is(#read,#goal,#note,#pausebtn,#hints){visibility:hidden!important}
+#paused{position:fixed;inset:0;display:none;place-items:center;background:rgba(8,24,28,.66);overflow:auto;padding:16px}[data-state=pause] #paused{display:grid}
+#paused>div{background:#10292e;padding:26px;border-radius:6px;display:grid;gap:14px;width:min(440px,100%)}#opts label{display:grid;grid-template-columns:200px minmax(0,1fr);align-items:center;gap:10px;min-height:44px}input[type=range]{width:100%;accent-color:var(--hot)}input[type=checkbox]{width:22px;height:22px;accent-color:var(--hot)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+kbd{font:600 14px/1 Saira,sans-serif;display:inline-grid;place-items:center;min-width:32px;height:32px;padding:0 8px;border-radius:5px;background:var(--ink);color:#10292e;box-shadow:0 3px 0 #a9a899;margin:0 4px 5px 0}kbd.on{background:var(--hot);box-shadow:0 1px 0 #a34a33;translate:0 2px}
+.wide{width:100%}#modes{display:grid;grid-template-columns:repeat(6,1fr)}#modes button{grid-column:span 2;padding-inline:4px}#modes button:nth-child(n+4){grid-column:span 3}#modes[data-n=six] button:nth-child(n){grid-column:span 2}#modes[data-n=many]{grid-template-columns:repeat(4,1fr)}#modes[data-n=many] button{grid-column:auto;font-size:13px}
+#help{position:fixed;inset:0;z-index:5;display:none;place-items:center;background:rgba(6,20,24,.72);padding:14px}#help.on{display:grid}
+#help>div{background:#10292e;border-radius:6px;width:min(860px,100%);max-height:100%;overflow-y:auto;padding:20px 24px 24px}#help header{display:flex;justify-content:space-between;gap:10px;margin-bottom:16px;flex-wrap:wrap}#help [role=tablist]{display:flex;gap:6px;flex-wrap:wrap}
+[aria-selected=true]{background:var(--ink);color:#10292e}#help section{display:none}#help section.on{display:grid;gap:14px}
+#keytip{font-size:20px;font-weight:600;min-height:30px}#board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 28px}#board div{display:grid;grid-template-columns:148px minmax(0,1fr);align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--field)}#board h3{grid-column:1/-1;margin:12px 0 0;font-size:16px;color:var(--hot)}
+#guide{margin:0;padding-left:24px;display:grid;gap:10px;max-width:68ch}#guide b{display:block}
+#coach{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);width:min(520px,calc(100vw - 32px));background:rgba(14,38,43,.9);border-radius:6px;padding:14px 18px;display:grid;gap:8px;text-align:center;font-weight:600;font-size:18px;pointer-events:none}#coach i{height:6px;background:var(--field)}#coach i b{display:block;height:100%;width:0;background:var(--hot)}
+#hints{position:fixed;right:18px;bottom:18px;display:grid;grid-template-columns:auto auto;gap:3px 10px;font-size:14px;align-items:center;pointer-events:none;text-shadow:0 1px 5px rgba(0,0,0,.65)}#hints kbd{height:24px;min-width:24px;font-size:13px;margin:0;justify-self:end;text-shadow:none}
+#slow{position:fixed;left:50%;top:16px;transform:translateX(-50%);width:min(560px,92vw);padding:12px 16px;background:#7a2416;color:#fff;font-size:15px;z-index:9;border-radius:4px}#slow[hidden],body:not([data-state=menu]) #slow:not(.always){display:none}
+#fps{position:fixed;right:108px;top:24px;font-size:14px;pointer-events:none}
+.touch #hints{display:none}@media(max-width:1000px){#hints{display:none}}@media(max-width:700px){#board{grid-template-columns:1fr}#help>div{padding:14px}#opts label{grid-template-columns:140px minmax(0,1fr)}}
+@media(max-width:820px){#panel{top:auto;width:100%;height:52%}#scroll{padding:14px 16px;gap:12px}#foot{padding:10px 16px 14px}h1{font-size:38px}#suits{display:flex;min-height:96px;overflow-x:auto;margin:0 -16px;padding:3px 16px 6px;scroll-snap-type:x proximity}#suits button{flex:0 0 104px;scroll-snap-align:center}#suits b{height:34px}#read{left:16px;gap:16px}#read b{font-size:28px}#goal{left:16px}}
+@media(max-height:480px) and (min-width:560px){#panel{height:auto;top:0;width:46%}}
+</style>
+<link rel="stylesheet" href="touch.css">
+<script type="importmap">{"imports":{"three":"./lib/three/build/three.module.js","three/addons/":"./lib/three/examples/jsm/"}}</script>
+</head>
+<body data-state="menu">
+<div id="load"><h1>Stormglass</h1><p id="loadmsg">Nothing runs until you press Start. The game then begins with a small picture and only makes it larger while your device keeps up.</p><p id="lasttime" hidden></p><button class="main" id="begin">Start</button><div id="barbox" hidden><i id="bar"></i></div></div>
+<div id="stage"></div>
+<div id="slow" hidden>Your browser is drawing this game without the graphics card, which is very slow. In Chrome, open Settings, then System, turn on "Use graphics acceleration when available" and restart Chrome.</div>
+<canvas id="hud"></canvas>
+
+<section id="panel" aria-label="Hangar">
+  <div id="scroll">
+    <h1>Stormglass</h1>
+    <div id="suits" role="radiogroup" aria-label="Suit"></div>
+    <p id="about"></p>
+    <div id="stats"></div>
+    <details><summary>Paint and parts</summary><div id="custom"></div></details>
+    <button class="wide" data-open="keys">Controls and settings</button>
+    <details id="friends"></details>
+  </div>
+  <div id="foot">
+    <div class="seg" id="times" role="radiogroup" aria-label="Time of day"></div>
+    <div class="seg" id="modes" role="radiogroup" aria-label="Mode"></div>
+    <p id="modetext"></p>
+    <button class="main" id="go">Launch</button>
+  </div>
+</section>
+
+<div id="goal"></div><div id="fps"></div>
+<div id="read"><div><b id="spd">0</b><span id="spu">km/h</span></div><div><b id="alt">0</b>m altitude</div><div><b id="gee">1.0</b>g</div><div><b id="msl">6 / 6</b>missiles</div></div>
+<div id="note" role="status"></div>
+<button id="pausebtn">Pause</button>
+<div id="touch"></div>
+<div id="safe"></div><div id="turn"><div><i></i>Turn your phone sideways</div></div>
+<div id="paused"><div><h2>Paused</h2>
+  <button class="main" id="resume">Resume</button>
+  <div class="row"><button id="restart">Restart</button><button id="quit">Back to the hangar</button></div>
+  <div id="quick" hidden><button id="q-cam"></button><button id="q-time"></button><button id="q-hud"></button></div>
+  <button data-edit class="t-only" hidden>Edit the buttons</button>
+  <button data-open="keys">Controls and settings</button>
+</div></div>
+<div id="coach" role="status"><span id="coachkeys"></span><p id="coachtext"></p><i><b id="coachbar"></b></i></div>
+<div id="hints"></div>
+<div id="help" role="dialog" aria-modal="true" aria-label="Controls and settings"><div>
+  <header><div role="tablist"><button role="tab" data-tab="keys">Controls</button><button role="tab" data-tab="fly">How to fly</button><button role="tab" data-tab="opts">Settings</button></div><button id="helpx">Close</button></header>
+  <section data-pane="keys"><p id="keytip">Press any key to see what it does.</p><div id="board"></div></section>
+  <section data-pane="fly"><ol id="guide"></ol><button class="main" id="school">Start flight school</button></section>
+  <section data-pane="opts" id="opts">
+  <label for="sens">Look speed<input id="sens" type="range" min=".3" max="2.5" step=".05"></label>
+  <label for="vol">Volume<input id="vol" type="range" min="0" max="1" step=".05"></label>
+  <label for="quality">Picture quality<select id="quality"><option value="auto">Automatic</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+  <button data-edit class="t-only" hidden>Edit the buttons: move, resize, remove, bring back</button>
+  <label for="btnsize" class="t-only" hidden>Size of all buttons<input id="btnsize" type="range" min=".8" max="1.25" step=".05"></label>
+  <label for="btnsee" class="t-only" hidden>Button strength<input id="btnsee" type="range" min=".3" max="1.05" step=".05"></label>
+  <label for="buzz" class="t-only" hidden>Vibrate on touch<input id="buzz" type="checkbox"></label>
+  <label for="invert">Invert up and down<input id="invert" type="checkbox"></label>
+  <label for="shake">Camera shake<input id="shake" type="checkbox"></label>
+  <label for="blur">Motion blur<input id="blur" type="checkbox"></label>
+  <label for="hintsw">Show keys while flying<input id="hintsw" type="checkbox"></label>
+  <label for="showfps">Show frame rate<input id="showfps" type="checkbox"></label></section>
+</div></div>
+<script type="module" src="js/web/outside.js"></script>
+<script type="module">
+/* Loading in small, named steps. The name is written down before each step, so if the computer ever stands still,
+   opening the page again tells which step it was. Nothing touches the graphics card before Start is pressed. */
+const $ = id => document.getElementById(id), KEY = 'stormglass-start', read = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } }, log = o => { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch {} };
+const old = read(), B = window.BOOT = { gpu: '', stopped: false, careful: !!(old && !old.done),
+  mark(name) { this.step = name; log({ step: name, gpu: this.gpu, done: false }); $('loadmsg').textContent = name; }, done() { log({ step: 'playing', gpu: this.gpu, done: true }); },
+  stop(why) { this.stopped = true; log({ step: this.step, gpu: this.gpu, done: false, why }); const m = $('slow'); m.textContent = `The game stopped itself to protect your device. Please send this line to whoever shared the game with you: ${why}. Step: ${this.step}. ${this.gpu}`; m.hidden = false; m.classList.add('always'); } };
+if (B.careful) { $('lasttime').hidden = false; $('lasttime').textContent = `Last time it stopped at: ${old.step}${old.why ? ` (${old.why})` : ''}. ${old.gpu}`; }
+$('begin').onclick = async () => { if (matchMedia('(pointer:coarse)').matches) try { document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })?.catch(() => {}); } catch {}
+  $('begin').remove(); $('barbox').hidden = false; B.mark('Loading the files'); try { await import('./js/main.js'); } catch (e) { if (!B.stopped) B.stop(e.message); } };
+</script>
+</body>
+</html>
