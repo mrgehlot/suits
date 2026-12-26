@@ -2,7 +2,7 @@
 
 <a href="https://mrgehlot.github.io/suits/"><img src="docs/banner.jpg" alt="A pilot in the Heron suit flying over the city at dusk, with the tower and mountains behind" width="100%"></a>
 
-# Stormglass
+# Suits
 
 **Put on an armoured suit, step off a skyscraper and fly.**
 A 3D flying suit game that runs in your browser, on a computer or a phone. Nothing to install, no account.
@@ -104,6 +104,6 @@ Then open `http://localhost:8000`.
 
 <div align="center">
 
-**[▶ Play Stormglass](https://mrgehlot.github.io/suits/)** · [See the latest updates](https://github.com/mrgehlot/suits/commits/main)
+**[▶ Play Suits](https://mrgehlot.github.io/suits/)** · [See the latest updates](https://github.com/mrgehlot/suits/commits/main)
 
 </div>
