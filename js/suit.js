@@ -496,7 +496,7 @@ export class Suit {
   brace(s, g) {
     const J = this.J, k = this.k, R = this.rig, q = this.fq ||= new THREE.Quaternion(), e = this.fe ||= new THREE.Euler(), air = 1 - g, kick = k.kick, load = Math.max(k.chg, s.beam * 0.75) * (1 - (s.lotus || 0)) * (1 - (s.kneel || 0)), rc = s.recoil || ZERO2;
     if (air > 0.01) { J.hips.rotation.x -= kick * 0.22 * air; J.chest.rotation.x -= (kick * 0.2 + k.chg * 0.2) * air; for (const n of 'LR') { J['hp' + n].rotation.x -= kick * 0.3 * air; J['kn' + n].rotation.x += Math.max(0, kick) * 0.25 * air; } }
-    J.head.rotation.x += kick * 0.16 + k.chg * 0.16; const tw = (rc[1] - rc[0]) * 0.2; if (tw) { J.chest.rotation.y += tw; J.head.rotation.y -= tw * 0.8; }
+    J.head.rotation.x += kick * 0.16 + k.chg * 0.16; const tw = (rc[1] - rc[0]) * 0.09; if (tw) { J.chest.rotation.y += tw; J.head.rotation.y -= tw * 0.8; }
     for (const [i, n, sg] of [[0, 'L', -1], [1, 'R', 1]]) {
       const w = load * (1 - this.fire[i]), r = rc[i]; if (w > 0.01) { J['sh' + n].quaternion.slerp(q.setFromEuler(e.set(0.42 + kick * 0.25, 0, sg * (R.arm + 0.42))), w); J['el' + n].rotation.x = lerp(J['el' + n].rotation.x, -0.95, w); J['fing' + n].rotation.z = lerp(J['fing' + n].rotation.z, -sg * 0.95, w); J['wr' + n].quaternion.slerp(q.identity(), w * g); }
       if (r > 0.005) { J['sh' + n].position.z -= 0.055 * r; J['el' + n].rotation.x -= 0.62 * r; J['sh' + n].quaternion.premultiply(q.setFromAxisAngle(X1, 0.2 * r)); J['wr' + n].quaternion.multiply(q.setFromAxisAngle(X1, 0.42 * r)); }
