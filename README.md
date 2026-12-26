@@ -62,6 +62,8 @@ Every suit can be repainted in the hangar.
 2. In the hangar, open **Play with friends** and share your link.
 3. Everyone who opens that link is in your crew. Pick **Team battle**, choose **Friends** and launch.
 
+**Or meet in a room.** In Team battle, choose **Friends**, then **Create**, and give the room a name. Others choose **Join** and type the same name, or open the room's link. Anyone who knows the name can come in, so pick an unusual one.
+
 Browsers connect straight to each other, so there is no game server. Public relays only introduce the players. Race times pass between you when two of you have the game open at the same time.
 
 ## Controls
