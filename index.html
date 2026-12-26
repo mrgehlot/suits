@@ -128,7 +128,7 @@ const old = read(), B = window.BOOT = { gpu: '', stopped: false, careful: !!(old
   mark(name) { this.step = name; log({ step: name, gpu: this.gpu, done: false }); $('loadmsg').textContent = name; }, done() { log({ step: 'playing', gpu: this.gpu, done: true }); },
   stop(why) { this.stopped = true; log({ step: this.step, gpu: this.gpu, done: false, why }); const m = $('slow'); m.textContent = `The game stopped itself to protect your device. Please send this line to whoever shared the game with you: ${why}. Step: ${this.step}. ${this.gpu}`; m.hidden = false; m.classList.add('always'); } };
 if (B.careful) { $('lasttime').hidden = false; $('lasttime').textContent = `Last time it stopped at: ${old.step}${old.why ? ` (${old.why})` : ''}. ${old.gpu}`; }
-$('begin').onclick = async () => { if (matchMedia('(pointer:coarse)').matches) try { document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })?.catch(() => {}); } catch {}
+$('begin').onclick = async () => { if (matchMedia('(pointer:coarse)').matches) try { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el, { navigationUI: 'hide' })?.then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); } catch {}
   $('begin').remove(); $('barbox').hidden = false; B.mark('Loading the files'); try { await import('./js/main.js'); } catch (e) { if (!B.stopped) B.stop(e.message); } };
 </script>
 </body>

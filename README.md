@@ -12,7 +12,6 @@ A 3D flying suit game that runs in your browser, on a computer or a phone. Nothi
 
 [![Website](https://img.shields.io/website?url=https%3A%2F%2Fmrgehlot.github.io%2Fsuits%2F&label=game&up_message=online&down_message=offline&up_color=2ea88a)](https://mrgehlot.github.io/suits/)
 [![Last update](https://img.shields.io/github/last-commit/mrgehlot/suits?label=last%20update&color=2ea88a)](https://github.com/mrgehlot/suits/commits/main)
-[![Repository size](https://img.shields.io/github/repo-size/mrgehlot/suits?label=size&color=1b7484)](https://github.com/mrgehlot/suits)
 [![Stars](https://img.shields.io/github/stars/mrgehlot/suits?color=c79a5b)](https://github.com/mrgehlot/suits/stargazers)
 
 ![three.js 0.187](https://img.shields.io/badge/three.js-0.187-black?logo=threedotjs&logoColor=white)
@@ -80,7 +79,7 @@ Browsers connect straight to each other, so there is no game server. Public rela
 
 On a phone, hold it sideways: a stick on the left, buttons on the right, and drag to look. Every button can be moved, resized or removed in the settings.
 
-> **Add it to your Home Screen.** On an iPhone, open the game in Safari, tap **Share**, then **Add to Home Screen**.
+> **Full screen.** Press **Full screen** in the menu or the pause screen. On an iPhone that shows how to add the game to your Home Screen, where it opens without the browser's bars.
 
 ## Run it yourself
 

@@ -7,10 +7,12 @@ const get = k => { try { return localStorage.getItem(k); } catch { return null; 
 const tidy = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24), wait = ms => new Promise(r => setTimeout(r, ms));
 const fresh = () => [...crypto.getRandomValues(new Uint8Array(10))].map(n => 'abcdefghjkmnpqrstuvwxyz23456789'[n % 31]).join('');
 
-const inLink = () => tidy(new URLSearchParams(location.hash.slice(1)).get('crew'));
+const root = document.documentElement, ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), installed = navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+const inLink = () => tidy(new URLSearchParams(location.hash.slice(1)).get('crew')) || tidy(new URLSearchParams(location.search).get('crew'));
 let crew = inLink() || tidy(get(CREW)) || fresh();
-/* The code stays in the address, so that a copied address or an icon on the Home Screen leads to the same friends. */
-const keep = () => { put(CREW, crew); history.replaceState(null, '', `#crew=${crew}`); };
+/* The code stays in the address, so that a copied address or an icon on the Home Screen leads to the same friends. A Home Screen
+   icon on an iPhone keeps nothing the browser has stored, only the address, and the part after ? is sure to be in it. */
+const keep = () => { put(CREW, crew); history.replaceState(null, '', location.pathname + (ios ? `?crew=${crew}` : `#crew=${crew}`)); };
 keep();
 addEventListener('hashchange', () => { const c = inLink(); if (c && c !== crew) location.reload(); });
 
@@ -83,4 +85,24 @@ if (box) {
     if (navigator.share && matchMedia('(pointer:coarse)').matches) return navigator.share({ title: 'Stormglass', url }).catch(() => {});
     try { await navigator.clipboard.writeText(url); b.textContent = 'Link copied'; } catch { b.textContent = url; } setTimeout(() => { b.textContent = 'Share the friends link'; }, 4000);
   };
+}
+
+/* ---------- full screen ---------- */
+/* Android's Chrome can hide its bars, and installs the game as an app from the manifest. The iPhone's browsers may not allow it: there only an icon on the Home Screen opens without bars. */
+if (!ios) document.head.insertAdjacentHTML('beforeend', '<link rel="manifest" href="app.webmanifest">');
+const ask = root.requestFullscreen || root.webkitRequestFullscreen, can = !!ask && (document.fullscreenEnabled ?? document.webkitFullscreenEnabled) !== false, isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+const steps = document.createElement('div'); steps.id = 'homesteps'; steps.setAttribute('role', 'dialog'); steps.setAttribute('aria-modal', 'true'); steps.setAttribute('aria-label', 'Play in full screen');
+steps.innerHTML = `<div><h2>Play in full screen</h2><p>${ios ? 'This browser keeps its bars on every page. Opened from your Home Screen, the game has none.' : 'This browser did not allow full screen. Opened from your Home Screen, the game has no bars.'}</p><ol>${ios ? '<li>Tap the <b>Share</b> button, the square with an arrow pointing up. If you do not see it, turn the phone upright or open the \u2022\u2022\u2022 menu.</li><li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open <b>Stormglass</b> from the new icon.</li>' : '<li>Open the browser\u2019s menu.</li><li>Tap <b>Add to Home screen</b> or <b>Install app</b>.</li><li>Open <b>Stormglass</b> from the new icon.</li>'}</ol>${ios ? '<p>Your crew comes along. Points and settings start fresh there.</p>' : ''}<button class="main">Got it</button></div>`;
+const css = document.createElement('style'); css.textContent = '#homesteps{position:fixed;inset:0;z-index:20;display:none;place-items:center;background:rgba(6,20,24,.8);padding:12px;overflow:auto}#homesteps.on{display:grid}#homesteps>div{background:#10292e;border-radius:6px;padding:18px 22px;width:min(520px,100%);display:grid;gap:10px}#homesteps h2{font-size:30px}#homesteps ol{margin:0;padding-left:22px;display:grid;gap:6px}#titlerow{display:flex;align-items:center;justify-content:space-between;gap:10px}#fsmenu{min-height:36px;font-size:13px;padding:0 10px;white-space:nowrap}@media(max-height:480px){#homesteps>div{padding:12px 18px;gap:6px;font-size:15px;line-height:1.35}#homesteps h2{font-size:24px}#homesteps .main{min-height:44px}}#fsstart{justify-self:start}'; document.head.append(css); document.body.append(steps);
+const showSteps = () => { steps.classList.add('on'); steps.querySelector('button').focus(); }; steps.onclick = e => { if (e.target === steps || e.target.closest('button')) steps.classList.remove('on'); };
+const buttons = [], word = () => { for (const b of buttons) b.textContent = isFull() ? 'Leave full screen' : 'Full screen'; };
+const toggle = async () => {
+  if (isFull()) return (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  if (!can) return showSteps();
+  try { await ask.call(root, { navigationUI: 'hide' }); screen.orientation?.lock?.('landscape').catch(() => {}); } catch { showSteps(); }
+};
+const add = (id, put) => { const b = document.createElement('button'); b.id = id; b.type = 'button'; b.onclick = toggle; put(b); buttons.push(b); };
+if (!installed) {
+  add('fsmenu', b => { const h = document.querySelector('#scroll h1'), row = document.createElement('div'); row.id = 'titlerow'; h.before(row); row.append(h, b); }); add('fspause', b => $('restart').parentElement.after(b)); if (!can) add('fsstart', b => $('begin').after(b));
+  for (const e of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(e, word); word();
 }
