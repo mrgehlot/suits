@@ -60,6 +60,14 @@ float vnoise(vec2 p){ return texture2D(uNoise,p*.015625).g; }
 float fbm(vec2 p){ return texture2D(uNoise,mat2(.8,.6,-.6,.8)*p*.03125).r; }
 `;
 
+export const GLSL_SURF = /* glsl */`
+uniform highp sampler2DArray uSurf; uniform float uBias;
+/* m: metres along the surface, size: metres the picture covers. */
+vec4 surf(float l,vec2 m,float size){ return texture(uSurf,vec3(m/size,l),uBias); }
+/* The same without an obvious repeat: two sizes, mixed by soft patches. */
+vec4 surf2(float l,vec2 m,float size){ return mix(surf(l,m,size),surf(l,mat2(.8,.6,-.6,.8)*m+7.3,size*1.37),smoothstep(.38,.62,texture2D(uNoise,m*.0031).r)); }
+`;
+
 /* A lighter copy of a mesh: points closer together than `cell` become one, and triangles that vanish are dropped. */
 export function simplify(geo, cell) {
   const P = geo.attributes.position.array, N = geo.attributes.normal.array, n = P.length / 3, I = geo.index?.array, m = I ? I.length : n, at = new Map(), sum = [], vert = new Map(), keep = [], home = [], idx = [];

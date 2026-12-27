@@ -40,7 +40,18 @@ A 3D flying suit game that runs in your browser, on a computer or a phone. Nothi
 | All-rounder | Striker | Fighter | Heavy | Hunter |
 | Steady in a hover, quick to turn | The fastest: hold boost to reach **Mach 10** | Hits hard and takes punishment | Thickest armour, **12 missiles** | Slim, sharp in a turn, 10 missiles |
 
-Every suit can be repainted in the hangar.
+Every suit can be repainted in the hangar. Press <kbd>Shift</kbd> + <kbd>H</kbd> while standing still and the helmet opens to show the pilot.
+
+## Two cities
+
+| Lodestar City | Manhattan, New York |
+| :---: | :---: |
+| ![Rain over Lodestar City at night](docs/storm.jpg) | ![Flying over Manhattan's real buildings](docs/manhattan.jpg) |
+| The game's own city: towers, a river with bridges, a park with a lake, traffic, trains and people. Every mode is played here. | About 45,000 real buildings, with the real streets and parks. For flight school, free flight, patrol and rampage. |
+
+Choose the city on the start page. Manhattan needs more memory, so an older phone may prefer Lodestar City.
+
+**Weather.** Clear, rain, storm or changing, in **Controls and settings**. Rain leaves the streets wet and shining, and storms bring lightning.
 
 ## Ways to play
 
@@ -50,7 +61,7 @@ Every suit can be repainted in the hangar.
 | 🛡️ **Patrol** | Waves of rogue drones come for the tower. |
 | 🚨 **Emergencies** | A falling helicopter, a runaway train, a tower on fire. Earn points for better parts. |
 | 👹 **Boss fights** | Goshawk, a rival suit, and Breakwater, a walking machine as tall as a tower. |
-| ⚔️ **Team battle** | 1 v 1 or 3 v 3, against friends or computer pilots. |
+| ⚔️ **Team battle** | 1 v 1 or 3 v 3, against friends or computer pilots, with supplies on the rooftops and overtime when the score is level. |
 | 🏁 **Friends' race** | 14 rings against the ghost of the best run. |
 | ⏱️ **Gate run** | Sixteen gates through the city and across the bay, against the clock. |
 | 💥 **Rampage** | Three minutes to bring down as much of the city as you can. |
@@ -77,7 +88,8 @@ Browsers connect straight to each other, so there is no game server. Public rela
 | <kbd>Shift</kbd> + <kbd>C</kbd> | Hero landing | <kbd>Q</kbd> <kbd>E</kbd> | Dodge |
 | <kbd>Z</kbd> | Go down slowly and land | <kbd>1</kbd> to <kbd>5</kbd> | Change suit |
 | <kbd>G</kbd> | Step out of the suit | <kbd>V</kbd> | Change view |
-| <kbd>T</kbd> | Time of day | <kbd>K</kbd> | All controls and settings |
+| <kbd>T</kbd> | Time of day | <kbd>Shift</kbd> + <kbd>H</kbd> | Open the helmet |
+| <kbd>K</kbd> | All controls and settings | | |
 
 On a phone, hold it sideways: a stick on the left, buttons on the right, and drag to look. Every button can be moved, resized or removed in the settings.
 
@@ -99,6 +111,7 @@ Then open `http://localhost:8000`.
 
 - **[three.js](https://github.com/mrdoob/three.js)**, MIT licence, in `lib/three`.
 - **[Trystero](https://github.com/dmotz/trystero)** by Dan Motzenbecker, MIT licence, introduces the players to each other.
+- **Manhattan's map**: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and the [Overture Maps Foundation](https://docs.overturemaps.org/attribution/). The map data in `js/nydata.js` is available under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).
 - **Sounds** made with [ElevenLabs](https://elevenlabs.io). They are part of this non-commercial game and may not be taken out and used elsewhere.
 - **The person's body shape** comes from [MakeHuman](http://www.makehumancommunity.org) data, CC0.
 

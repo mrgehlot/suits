@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp, smooth, D } from './util.js';
 import { Sky, TIMES, U, MIRROR } from './sky.js';
-import { City, DECK, SEA, cast as castC, collide as collideC, inside, surface as surfaceC, touched, buried as buriedC } from './city.js';
+import { makeSurfaces } from './surface.js';
+import { City, ny, DECK, SEA, cast as castC, collide as collideC, inside, surface as surfaceC, touched, buried as buriedC } from './city.js';
 import { Interior } from './interior.js';
 import { makeTouch, GUIDE, FLYING, icon } from './touch.js';
 import { makeEditor } from './padedit.js';
@@ -15,17 +16,19 @@ import { People, LIGHT } from './people.js';
 import { Traffic } from './traffic.js';
 import * as audio from './audio.js';
 import { plug } from './plug.js';
+import { NY, NY_MODES } from './place.js';
 
 const $ = id => document.getElementById(id), V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), sfx = audio.sfx;
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const touch = matchMedia('(pointer:coarse)').matches, calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 
 /* ---------- saved choices ---------- */
-const save = { suit: 'heron', time: 'dusk', mode: 'patrol', custom: {}, sens: 1, vol: 0.7, quality: 'auto', invert: false, shake: true, blur: true, hints: true, taught: false, best: 0, gate: 0, wreck: 0 };
+const save = { suit: 'heron', time: 'dusk', mode: 'patrol', custom: {}, sens: 1, vol: 0.7, quality: 'auto', invert: false, shake: true, blur: true, hints: false, taught: false, best: 0, gate: 0, wreck: 0 };
 try { const old = JSON.parse(localStorage.getItem('stormglass') || '{}'); Object.assign(save, old); if (!save.taught) save.mode = 'school'; } catch { save.mode = 'school'; }
 if (!(save.line >= 2)) { save.line = 2; save.custom = {}; } // the second suit line-up starts from its own paint
 if (save.line < 3) { save.line = 3; if (save.custom) { delete save.custom.heron; delete save.custom.manta; } } // Heron and Manta were redesigned: new colours, other suits keep theirs
 if (save.line < 4) { save.line = 4; if (save.custom) { delete save.custom.heron; delete save.custom.tracer; } } // Heron and Tracer again, now as Blender models
+if (!save.clean) { save.clean = 1; save.hints = false; } // the list of keys is hidden unless the player switches it on
 if (touch && !save.phone) { save.phone = 1; save.quality = 'auto'; } // phones used to be held at the low picture
 if (!SUITS[save.suit]) save.suit = 'heron'; if (!TIMES[save.time]) save.time = 'dusk';
 const store = () => { try { localStorage.setItem('stormglass', JSON.stringify(save)); } catch {} };
@@ -47,7 +50,7 @@ const post = new Post(renderer), lens = { uniforms: post.u }; if (touch) post.u.
 /* Picture levels: size of the drawing, edge smoothing samples, contact shadows, reflections in the bay. Automatic starts from what the
    graphics card looks like and then moves up or down to hold a steady 60 frames a second. */
 const gpu = (() => { const g = renderer.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); return String(x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER)); })();
-const soft = /swiftshader|llvmpipe|software|basic render/i.test(gpu), LEVELS = touch ? [[1, 0, 0, 0], [1.25, 0, 0, 0], [1.5, 0, 1, 0], [1.75, 0, 1, 1], [2, 0, 1, 1], [2.25, 0, 1, 1], [2.5, 0, 1, 1], [2.5, 4, 1, 1]] : [[0.5, 0, 0, 0], [0.65, 0, 0, 0], [0.8, 0, 1, 0], [1, 0, 1, 1], [1.2, 0, 1, 1], [1.45, 0, 1, 1], [1.5, 4, 1, 1]], QUAL = { low: 1, medium: 3, high: touch ? 5 : 6 }; // the last one smooths edges in a way that makes the card prepare everything again, so automatic never switches to it
+const soft = /swiftshader|llvmpipe|software|basic render/i.test(gpu), LEVELS = touch ? [[1, 1, 0, 0], [1.5, 0.75, 0, 0], [1.75, 0.74, 1, 0], [2, 0.72, 1, 1], [2.25, 0.72, 1, 1], [2.5, 0.74, 1, 1], [3, 0.72, 1, 1]] : [[0.5, 1, 0, 0], [0.75, 0.85, 0, 0], [1, 0.8, 1, 0], [1.25, 0.76, 1, 1], [1.5, 0.75, 1, 1], [1.75, 0.72, 1, 1], [2, 0.7, 1, 1], [2, 0.8, 1, 1], [2, 1, 1, 1]], QUAL = { low: 1, medium: 3, high: touch ? 5 : 7 }; // size of the finished picture, how much of it is drawn each frame (post.js puts the rest together over several frames), contact shadows, reflections
 BOOT.gpu = gpu; if (BOOT.careful) save.quality = 'auto';
 const GL = renderer.getContext(), LIMIT = window.__limit || (soft ? 6000 : 1500), later = ms => new Promise(r => setTimeout(r, ms));
 /* Waits until the graphics card has really finished, without blocking the page, and gives up if that takes too long. */
@@ -57,11 +60,17 @@ async function finished(what) {
   GL.deleteSync(f); return ms;
 }
 function halt(why) { if (!BOOT.stopped) { BOOT.stop(why); try { audio.hush(); renderer.forceContextLoss(); } catch {} } throw new Error(why); }
-let level = 0, vw = 1, vh = 1, mirrorOn = false, mirAge = 9;
-const mirRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }), BAY = new THREE.Box3(new THREE.Vector3(-7000, SEA - 1, 950), new THREE.Vector3(7000, SEA + 1, 7000)), eye = new THREE.Frustum(), eyeM = new THREE.Matrix4();
+let level = 0, vw = 1, vh = 1, mirrorOn = false, mirAge = 9, strAge = 9;
+const mirRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }), BAY = NY ? new THREE.Box3(new THREE.Vector3(-5000, SEA - 1, -15000), new THREE.Vector3(6000, SEA + 1, 16000)) : new THREE.Box3(new THREE.Vector3(-7000, SEA - 1, 950), new THREE.Vector3(7000, SEA + 1, 7000)), eye = new THREE.Frustum(), eyeM = new THREE.Matrix4();
 /* The bay's reflection is a small second picture, renewed every other frame, and only while the bay is close enough and in view. */
+const nyAt = { x: 1e9, z: 0, d: 0 }, nyShore = c => { if (Math.hypot(c.x - nyAt.x, c.z - nyAt.z) > 30) { nyAt.x = c.x; nyAt.z = c.z; nyAt.d = ny.shoreAt(c.x, c.z, 800); } return nyAt.d; }; // how far the rivers are
+const wetPart = () => plug.part('weather');
 function reflect() {
-  camera.updateMatrixWorld();   const c = camera.position, want = mirrorOn && c.z > -200 && c.y < 700 && eye.setFromProjectionMatrix(eyeM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)).intersectsBox(BAY), k = want ? (1 - smooth(450, 700, c.y)) * smooth(-200, 200, c.z) : 0;
+  camera.updateMatrixWorld();
+  { // low over wet streets the small second picture shows what the road reflects instead
+    const c = camera.position, k = mirrorOn && U.uWet.value > 0.04 && (NY || Math.hypot(c.x, c.z - -1400) < 3700) && c.y > 0.1 ? 1 - smooth(120, 190, c.y) : 0;
+    if (k > 0.01) { U.uMirrorK.value = 0; if (++strAge > 1) { strAge = 0; mirAge = 9; wetPart()?.street(); sky.mirror(camera, 0, mirRT, true); } U.uStreetK.value = k; return; } U.uStreetK.value = 0; strAge = 9; }
+  const c = camera.position, want = mirrorOn && (NY ? nyShore(c) < 700 : c.z > -200) && c.y < 700 && eye.setFromProjectionMatrix(eyeM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)).intersectsBox(BAY), k = want ? (1 - smooth(450, 700, c.y)) * (NY ? 1 - smooth(300, 650, nyShore(c)) : smooth(-200, 200, c.z)) : 0;
   if (k > 0.01) { U.uMirrorK.value = k; if (++mirAge > 1) { mirAge = 0; sky.mirror(camera, SEA, mirRT); } } else { U.uMirrorK.value = 0; mirAge = 9; }
 }
 /* A phone is always played sideways. When it is held upright, or its own turning is locked, the whole game is drawn a quarter turned. */
@@ -77,8 +86,8 @@ function frame() {
 }
 let safe = [0, 0, 0, 0];
 function resize() {
-  frame(); const [pr, aa, ao, mir] = LEVELS[save.quality === 'auto' ? level : QUAL[save.quality] ?? 3], r = Math.min(pr, Math.max(1, devicePixelRatio || 1));
-  renderer.setPixelRatio(r); renderer.setSize(vw, vh); post.size(renderer.domElement.width, renderer.domElement.height, aa, !!ao); mirrorOn = !!mir; mirRT.setSize(Math.max(1, renderer.domElement.width * 0.36 | 0), Math.max(1, renderer.domElement.height * 0.36 | 0)); mirAge = 9;
+  frame(); const lv = save.quality === 'auto' ? level : QUAL[save.quality] ?? 3, [pr, part, ao, mir] = LEVELS[lv], r = Math.min(pr, Math.max(1, devicePixelRatio || 1)), drawn = Math.min(1, pr * part / r); U.uGlassK.value = lv > (touch ? 2 : 0) ? 1 : 0; // on a plain screen the same work goes into drawing every dot
+  renderer.setPixelRatio(r); renderer.setSize(vw, vh); post.size(renderer.domElement.width, renderer.domElement.height, 0, !!ao, drawn, lv > 0); mirrorOn = !!mir; mirRT.setSize(Math.max(1, renderer.domElement.width * 0.36 | 0), Math.max(1, renderer.domElement.height * 0.36 | 0)); mirAge = 9; if (city) city.near = (touch ? [0.65, 0.8] : [0.6, 0.7, 0.8, 0.9])[lv] ?? 1;
   camera.aspect = vw / vh; camera.updateProjectionMatrix();
   const h = $('hud'), q = Math.min(touch ? 2 : 1.5, devicePixelRatio || 1); h.width = vw * q; h.height = vh * q; h.getContext('2d').setTransform(q, 0, 0, q, 0, 0);
 }
@@ -86,9 +95,10 @@ const resized = () => { resize(); if (G.ready && G.state === 'pause') G.render()
 
 /* ---------- world ---------- */
 await step(12, 'Raising the city');
-const sky = new Sky(renderer, scene); sky.set(save.time);
-const city = new City(scene);
-const setTime = t => { save.time = t; sky.set(t); if (touch) { U.uFog.value *= 0.7; renderer.toneMappingExposure *= 1.08; } city.update(HOME); sky.bake(G.actors ? G.actors() : []); };
+const sky = new Sky(renderer, scene); if (touch) sky.thin = 0.7; sky.set(save.time);
+await step(14, 'Weathering the walls'); await makeSurfaces(renderer, () => window.__manual ? 0 : new Promise(r => setTimeout(r)));
+const city = new City(scene, touch);
+sky.before = () => city.sight.whole(); const setTime = t => { save.time = t; sky.set(t); if (touch) renderer.toneMappingExposure *= 1.08; city.update(HOME); sky.bake(G.actors ? G.actors() : []); };
 await step(60, 'Fitting the suit');
 await loadSheets(window.__manual ? undefined : [save.suit]).catch(e => { console.warn(e); save.suit = 'heron'; return loadSheets(['heron']); }); await step(66, 'Building the suit'); const suit = new Suit(cfg(save.suit)); scene.add(suit.root); suit.assembleT = 9; audio.setBody(suit.cfg.bulk);
 const fx = new FX(scene), war = new Combat(scene, fx), wreck = new Wreck(scene, city, sky, fx), people = new People(scene, fx), traffic = new Traffic(scene, city, fx);
@@ -97,7 +107,7 @@ scene.traverse(o => { if (o === sky.dome || o.isLight) o.layers.enable(MIRROR); 
 /* ---------- player ---------- */
 const HOME = V(0, DECK.y, DECK.z0 + 13);
 const TOUGH = 0.35; // how much of a hit gets through the armour; battles have their own numbers, HURT in battle.js
-const me = { p: HOME.clone().setY(HOME.y + 1), v: V(), yaw: 0, pitch: 0, face: 0, ground: true, hp: 100, en: 1, ammo: 6, reload: 0, alive: true, roll: 0, rollV: 0, bank: 0, T: V(), acc: V(), sway: V(), ctl: V(), push: V(0, -1, 0), lag: V(), w: V(), q: new THREE.Quaternion(), g: 1, charge: 0, lift: 0, fall: 0, squat: 0, crouch: 0, below: 0, beam: 0, heat: 0, side: 0, fly: 0, boost: false, down: 0,
+const me = { p: HOME.clone().setY(HOME.y + 1), v: V(), yaw: 0, pitch: 0, face: 0, ground: true, hp: 100, en: 1, ammo: 6, reload: 0, alive: true, roll: 0, rollV: 0, bank: 0, T: V(), acc: V(), sway: V(), ctl: V(), push: V(0, -1, 0), lag: V(), w: V(), q: new THREE.Quaternion(), g: 1, charge: 0, lift: 0, fall: 0, squat: 0, crouch: 0, below: 0, beam: 0, heat: 0, side: 0, fly: 0, peekY: 0, peekP: 0, boost: false, down: 0,
   spin(dir, k) { me.w.add(V(dir.z, (Math.random() - 0.5) * 0.4, -dir.x).normalize().multiplyScalar(Math.min(9, k * 0.5))); if (me.ground && k > 6) { me.ground = false; me.lift = 0.1; } },
   damage(n, dir, share = TOUGH) { if (!me.alive || me.dg || G.mode === 'free' || G.mode === 'school') return; me.hp -= n * share; me.sinceHit = 0; G.hurt = Math.max(G.hurt || 0, clamp(n * share / 7, 0.25, 1)); jolt(n * 0.03); sfx.hit(); if (me.hp <= 0) { me.hp = 0; me.alive = false; me.down = 0; fx.boom(me.p, 1.6, camera.position); note('Suit offline. Emergency systems are taking you home.', 4); } } };
 const key = {}, mouse = { x: 0, y: 0, l: false, r: false, free: false }, stick = { x: 0, y: 0 };
@@ -132,7 +142,7 @@ const world = war.world = {
 wreck.cam = people.cam = traffic.cam = camera.position;
 wreck.onFall = b => { fx.unmark(b); points(Math.round((200 + b.h * 8) / 10) * 10, 'Building down'); people.scare(V(b.x, 0, b.z), 150, 1.6); traffic.scare(V(b.x, 0, b.z), 130); };
 wreck.onCrush = (p, r) => { people.blast(p, r, 130, 11); traffic.blast(p, r * 0.9, 90, 9); };
-traffic.onBlow = (c, p) => { points(100, 'Car wrecked'); war.thump(p, camera.position); war.shove(p, 9, 9); people.blast(p, 7, 120, 11); };
+traffic.onBlow = (c, p) => { points(100, 'Car wrecked'); war.thump(p, camera.position); const run = me.ground && Math.hypot(me.v.x, me.v.z) > 22; if (run) me.fixed = true; war.shove(p, 9, 9); if (run) me.fixed = false; people.blast(p, 7, 120, 11); };
 let warned = 0; people.onHurt = (o, dead) => { if (G.mode === 'patrol' || G.mode === 'gates') { war.score = Math.max(0, war.score - 50); if (G.t - warned > 6) { warned = G.t; note('Careful, people are down there. Hurting them costs points.', 3); } } else points(dead ? 50 : 20, dead ? 'Person down' : 'Person hurt'); };
 /* Rampage: three minutes, with security drones that come faster the more is broken. */
 const alertLevel = () => clamp(Math.floor(war.score / 2500) + 1, 1, 5);
@@ -167,7 +177,7 @@ function launch() {
   try { audio.start(); audio.setVolume(save.vol); } catch (e) { console.error(e); } tp?.reset(); if (touch) full(); G.mode = save.mode; war.clear(); reset(); G.state = 'play'; G.gate = 0; G.time = 0; G.running = false; wreck.restore(); people.clear(); traffic.reset(); pops.length = 0; G.over = false; G.left = 180; G.call = 4; G.alarm = 0; document.body.dataset.state = 'play';
   gates.forEach(g => g.visible = G.mode === 'gates'); lock(); resize();
   G.step = G.stepT = 0; coach(); hints(); plug.begin(G.mode);
-  if (G.mode !== 'school' && !plug.mode) note(touch ? 'Hold Up to lift off. Tap it to jump' : 'Hold Space to take off. Tap it to jump', 5);
+  if (G.mode !== 'school' && !plug.mode) note(touch ? 'Hold Up to lift off. Tap it to jump' : `Hold Space to take off. Tap it to jump${save.hints ? '' : '. Press K for all keys'}`, 5);
 }
 /* Android can hide the browser's bars and hold the screen sideways. An iPhone does not offer this to web pages. */
 function full() { if (document.fullscreenElement) return; try { const el = document.documentElement, p = (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el, { navigationUI: 'hide' }); p?.then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); } catch {} }
@@ -181,7 +191,7 @@ let held = 0; document.addEventListener('pointerlockchange', () => { if (documen
 /* ---------- flight school ---------- */
 const K = (...k) => k.map(x => `<kbd>${x}</kbd>`).join('');
 const STEPS = [
-  { k: ['Mouse'], tk: ['Drag the right side'], s: 'Look around. The suit goes where you look.', need: 1.2, on: dt => { const d = Math.abs(me.yaw - (G.ly ?? me.yaw)) + Math.abs(me.pitch - (G.lp ?? me.pitch)); G.ly = me.yaw; G.lp = me.pitch; return d; } },
+  { k: ['Mouse'], tk: ['Drag the right side'], s: 'Look around. Standing still, you circle the suit. Moving, it goes where you look.', need: 1.2, on: dt => { const d = Math.abs(me.yaw - (G.ly ?? me.yaw)) + Math.abs(me.pitch - (G.lp ?? me.pitch)); G.ly = me.yaw; G.lp = me.pitch; return d; } },
   { k: ['Space'], tk: [icon('jump') + 'Up'], s: 'Hold it down to take off. A quick tap only jumps. Climb above 360 m, then let go to hover.', need: 1, on: dt => me.p.y > 355 ? 1 : 0 },
   { k: ['W'], tk: ['Left stick up'], s: 'Hold to fly forward. Keep going for three seconds.', need: 3, on: dt => me.v.length() > 45 ? dt : 0 },
   { k: ['Shift', 'W'], tk: [icon('boost') + 'Boost'], s: 'Boost past 600 km/h. Boost uses energy, the arc on the left.', need: 1, on: () => me.v.length() * 3.6 > 600 ? 1 : 0 },
@@ -200,13 +210,13 @@ function teach(dt) {
 }
 
 /* ---------- controls screen ---------- */
-const KEYS = [['Flying', [[['W', 'A', 'S', 'D'], 'Forward, left, brake, right. Keep W held and the speed keeps building. On the ground, walk. Add Shift to run'], [['Space'], 'On the ground: tap to jump, hold to take off with the sparks. In the air: climb'], [['Shift', 'Space'], 'Leap take-off: hold both on the ground. He crouches, jumps and lights the thrusters in the air'], [['C'], 'Dive at the ground. Press again to pull out. Leave it and he lands on one knee'], [['Z'], 'Go down slowly and land'], [['Shift', 'C'], 'Hero landing: cut the thrusters in the air and drop onto one knee. Space relights them'], [['Shift'], 'Boost, while holding W. Top speed comes twice as fast'], [['Q', 'E'], 'Dodge: a barrel roll in flight, a quick side-step when hovering. Nothing can hurt you during it'], [['G'], 'On the ground outside: step out of the suit. On foot: step back in, or call it to you'], [['Mouse'], 'Look and steer']]],
+const KEYS = [['Flying', [[['W', 'A', 'S', 'D'], 'Forward, left, brake, right. Keep W held and the speed keeps building. On the ground, walk. Add Shift to run, and keep running to build up to a sprint'], [['Space'], 'On the ground: tap to jump, hold to take off with the sparks. In the air: climb'], [['Shift', 'Space'], 'Leap take-off: hold both on the ground. He crouches, jumps and lights the thrusters in the air'], [['C'], 'Dive at the ground. Press again to pull out. Leave it and he lands on one knee'], [['Z'], 'Go down slowly and land'], [['Shift', 'C'], 'Hero landing: cut the thrusters in the air and drop onto one knee. Space relights them'], [['Shift'], 'Boost, while holding W. Top speed comes twice as fast'], [['Q', 'E'], 'Dodge: a barrel roll in flight, a quick side-step when hovering. Nothing can hurt you during it'], [['G'], 'On the ground outside: step out of the suit. On foot: step back in, or call it to you'], [['Mouse'], 'Standing or hovering: circle all the way around the suit. Moving: steer'], [['Alt', 'Mouse'], 'While moving: hold and look around the suit without changing course. It is the Option key on a Mac']]],
   ['Weapons', [[['Left click'], 'Palm blasts, hold for rapid fire'], [['Right click', 'F'], 'Chest beam, hold. It winds up first, then fires. On a trackpad use F'], [['X'], 'Lotus beam, hold. Both hands gather one big beam. It needs a third of your energy to start'], [['R'], 'Homing missiles at every marked drone. With none marked, one missile goes where you point']]],
-  ['View and suit', [[Object.keys(SUITS).map((_, i) => String(i + 1)), 'Change suit in the air'], [['V'], 'View: behind the suit, first person, inside the helmet'], [['B'], 'Camera near, normal or far'], [['T'], 'Time of day'], [['G'], 'Inside the tower: use what is in front of you'], [['H'], 'Hide the display'], [['K'], 'Open this screen'], [['P', 'Esc'], 'Pause']]]];
-const codeOf = k => ({ Space: ['Space'], Shift: ['ShiftLeft', 'ShiftRight'], Esc: ['Escape'] }[k] || (/^\d$/.test(k) ? ['Digit' + k] : /^\w$/.test(k) ? ['Key' + k] : [k]));
+  ['View and suit', [[Object.keys(SUITS).map((_, i) => String(i + 1)), 'Change suit in the air'], [['V'], 'View: behind the suit, first person, inside the helmet'], [['B'], 'Camera near, normal or far'], [['T'], 'Time of day'], [['G'], 'Inside the tower: use what is in front of you'], [['Shift', 'H'], 'Open or shut the helmet, to show your face'], [['H'], 'Hide the display'], [['K'], 'Open this screen'], [['P', 'Esc'], 'Pause']]]];
+const codeOf = k => ({ Space: ['Space'], Shift: ['ShiftLeft', 'ShiftRight'], Alt: ['AltLeft', 'AltRight'], Esc: ['Escape'] }[k] || (/^\d$/.test(k) ? ['Digit' + k] : /^\w$/.test(k) ? ['Key' + k] : [k]));
 $('board').innerHTML = touch ? GUIDE.map(([h, l]) => `<h3>${h}</h3>` + l.map(([ic, n, t]) => `<div class="g"><span>${ic ? `<b class="tb">${icon(ic)}</b>` : '<b class="tb thumb"></b>'}</span><span><strong>${n}</strong>${t}</span></div>`).join('')).join('') : KEYS.map(([h, l]) => `<h3>${h}</h3>` + l.map(([k, t]) => `<div><span>${k.map(x => `<kbd data-c="${codeOf(x).join(' ')}">${x}</kbd>`).join('')}</span><span>${t}</span></div>`).join('')).join('');
-$('guide').innerHTML = (touch ? FLYING : [['Lift off', 'Hold Space. A tap only jumps. He crouches, the palms spark and catch, and he jumps into the air on his thrusters. Keep holding to climb. Let go and the suit hovers by itself.'], ['Fly', 'Hold W and look where you want to go. Below about 60 km/h you hover upright. Faster than that the suit tips forward and flies like a wing. Keep holding W and it goes on getting faster, through the sound barrier and up to about 2,300 km/h.'], ['Turn', 'Swing the mouse and hold A or D the same way for the hardest turns. The faster you go, the more room a turn takes.'], ['Boost', 'Add Shift. Watch the left arc: that is energy. It refills when you stop boosting or firing.'], ['Steer with your body', 'Each hand and foot pushes the opposite way to where you go. Tap A or D to slide sideways, and watch which side fires harder.'], ['Stop', 'Hold S to swing the feet forward and brake hard.'], ['Fight', 'Put the crosshair near a drone. It turns red when your shots will reach. A spinning box means missiles are locked: press R.'], ['Break things', 'Everything in the city except your own tower can come down. Three to six missiles or a few seconds of beam bring a building down, and a tall one breaks where you hit it. Its top can fall on its neighbours. Flying into a wall at full speed and hero landings do damage too.'], ['People and cars', 'People walk, stop to film you, run when there is trouble and get knocked down. Shots, explosions and falling buildings hurt them. In Patrol and Gate run that costs points. The city is whole again each time you launch.'], ['Leap', 'On the ground, hold Shift and Space for the quick take-off: crouch, jump, thrusters.'], ['Dive', 'Press C in the air. He shoots at the ground and lands on one knee by himself. Press C again on the way down to pull out and fly on.'], ['Land gently', 'Hold Z. The suit slows itself near the ground. Hitting something above about 120 km/h hurts.'], ['Hero landing', 'In the air, hold Shift and press C. The thrusters cut out, you fall, and the suit lands on one knee and one palm. It works from any height above solid ground and never hurts. Press Space on the way down to call it off.'], ['Out of the suit', 'Stand on the ground, a roof or the hangar deck and press G. The suit opens at the back and you step out. Press G next to it to get back in. Far away from it, G calls it to you.'], ['The lab', 'Walk to the door at the back of the hangar and it opens. Inside, press G when a line on the screen offers something. The lift goes to the theatre, the gym and pool, the penthouse and the observatory.']]).map(([a, b]) => `<li><b>${a}</b>${b}</li>`).join('');
-function hints() { $('hints').style.display = save.hints && !touch ? '' : 'none'; $('hints').innerHTML = [['W', 'Fly'], ['Shift', 'Boost'], ['Space', 'Up'], ['C', 'Dive on and off'], ['Z', 'Down slowly'], ['Shift + Space', 'Leap take-off'], ['Shift + C', 'Hero landing'], ['S', 'Brake'], ['Click', 'Blast'], ['F', 'Beam'], ['R', 'Missiles'], ['X', 'Lotus beam'], ['Q / E', 'Dodge'], ['G', 'Out of the suit'], ['V', 'View'], ['K', 'All controls']].map(([a, b]) => `<kbd data-c="${a === 'Click' ? '' : codeOf(a).join(' ')}">${a}</kbd><span>${b}</span>`).join(''); $('fps').style.display = save.fps ? '' : 'none'; }
+$('guide').innerHTML = (touch ? FLYING : [['Lift off', 'Hold Space. A tap only jumps. He crouches, the palms spark and catch, and he jumps into the air on his thrusters. Keep holding to climb. Let go and the suit hovers by itself.'], ['Fly', 'Hold W and look where you want to go. Below about 60 km/h you hover upright. Faster than that the suit tips forward and flies like a wing. Keep holding W and it goes on getting faster, through the sound barrier and up to about 2,300 km/h.'], ['Turn', 'Swing the mouse and hold A or D the same way for the hardest turns. The faster you go, the more room a turn takes.'], ['Boost', 'Add Shift. Watch the Energy bar. It refills when you stop boosting or firing.'], ['Steer with your body', 'Each hand and foot pushes the opposite way to where you go. Tap A or D to slide sideways, and watch which side fires harder.'], ['Stop', 'Hold S to swing the feet forward and brake hard.'], ['Fight', 'Put the crosshair near a drone. It turns red when your shots will reach. A spinning box means missiles are locked: press R.'], ['Break things', 'Everything in the city except your own tower can come down. Three to six missiles or a few seconds of beam bring a building down, and a tall one breaks where you hit it. Its top can fall on its neighbours. Flying into a wall at full speed and hero landings do damage too.'], ['People and cars', 'People walk, stop to film you, run when there is trouble and get knocked down. Shots, explosions and falling buildings hurt them. In Patrol and Gate run that costs points. The city is whole again each time you launch.'], ['Leap', 'On the ground, hold Shift and Space for the quick take-off: crouch, jump, thrusters.'], ['Dive', 'Press C in the air. He shoots at the ground and lands on one knee by himself. Press C again on the way down to pull out and fly on.'], ['Land gently', 'Hold Z. The suit slows itself near the ground. Hitting something above about 120 km/h hurts.'], ['Hero landing', 'In the air, hold Shift and press C. The thrusters cut out, you fall, and the suit lands on one knee and one palm. It works from any height above solid ground and never hurts. Press Space on the way down to call it off.'], ['Out of the suit', 'Stand on the ground, a roof or the hangar deck and press G. The suit opens at the back and you step out. Press G next to it to get back in. Far away from it, G calls it to you.'], ['The lab', 'Walk to the door at the back of the hangar and it opens. Inside, press G when a line on the screen offers something. The lift goes to the theatre, the gym and pool, the penthouse and the observatory.']]).map(([a, b]) => `<li><b>${a}</b>${b}</li>`).join('');
+function hints() { document.body.classList.toggle('keys', save.hints && !touch); $('hints').style.display = save.hints && !touch ? '' : 'none'; $('hints').innerHTML = [['W', 'Fly'], ['Shift', 'Boost'], ['Space', 'Up'], ['C', 'Dive on and off'], ['Z', 'Down slowly'], ['Shift + Space', 'Leap take-off'], ['Shift + C', 'Hero landing'], ['S', 'Brake'], ['Click', 'Blast'], ['F', 'Beam'], ['R', 'Missiles'], ['X', 'Lotus beam'], ['Q / E', 'Dodge'], ['G', 'Out of the suit'], ['Shift + H', 'Helmet'], ['V', 'View'], ['Alt', 'Look around'], ['K', 'All controls']].map(([a, b]) => `<kbd data-c="${a === 'Click' ? '' : codeOf(a).join(' ')}">${a}</kbd><span>${b}</span>`).join(''); $('fps').style.display = save.fps ? '' : 'none'; }
 let helpFrom = null;
 function help(tab = 'keys') { helpFrom ||= document.activeElement; if (G.state === 'play') pause(); $('help').classList.add('on'); for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', b.dataset.tab === tab); for (const q of document.querySelectorAll('[data-pane]')) q.classList.toggle('on', q.dataset.pane === tab); document.querySelector(`[data-tab=${tab}]`).focus(); }
 function closeHelp() { $('help').classList.remove('on'); (G.state === 'pause' ? $('resume') : helpFrom)?.focus?.(); helpFrom = null; }
@@ -219,7 +229,7 @@ addEventListener('keydown', e => {
   if (e.target.closest?.('input,select')) return;
   if (!e.repeat) press(e.code, true);
   if ($('help').classList.contains('on')) { if (e.code === 'Escape') closeHelp(); else if (e.code === 'Space' && !e.target.closest?.('button')) e.preventDefault(); return; }
-  if (G.state === 'play' && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
+  if (G.state === 'play' && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'AltLeft', 'AltRight'].includes(e.code)) e.preventDefault();
   if (e.repeat) return; key[e.code] = true;
   if (G.state === 'pause' && (e.code === 'Escape' || e.code === 'KeyP')) return resume();
   if (e.code === 'KeyK') return help();
@@ -239,7 +249,9 @@ addEventListener('blur', () => { for (const k in key) key[k] = false; mouse.l = 
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 const stage = $('stage');
 stage.addEventListener('contextmenu', e => e.preventDefault());
-const look = (dx, dy) => { const s = 0.0021 * save.sens; me.yaw -= dx * s; me.pitch = clamp(me.pitch - dy * s * (save.invert ? -1 : 1), -1.45, 1.45); };
+const steer = (dx, dy) => look(dx, dy); // flying has a `look` of its own
+const peeking = () => key.AltLeft || key.AltRight;
+const look = (dx, dy) => { const s = 0.0021 * save.sens, inv = save.invert ? -1 : 1; if (peeking() && G.state === 'play' && !save.view && !room.on && !room.foot) { me.peekY -= dx * s; me.peekP = clamp(me.peekP - dy * s * inv, -1.45 - me.pitch, 1.45 - me.pitch); return; } me.yaw -= dx * s; me.pitch = clamp(me.pitch - dy * s * inv, -1.45, 1.45); };
 addEventListener('mousemove', e => {
   if (touch) return;
   if (G.state === 'play') { if (document.pointerLockElement) look(clamp(e.movementX, -250, 250), clamp(e.movementY, -250, 250)); else { mouse.x = e.clientX / vw * 2 - 1; mouse.y = e.clientY / vh * 2 - 1; } }
@@ -266,7 +278,7 @@ function palmFire() {
 function shotOut(i) {
   const o = palm(i), dir = V().subVectors(aimPt, o).normalize(), c = suit.cfg;
   war.shoot(o, dir, 420, c.blast, suit.glowCol, false); war.bolts.at(-1).v.addScaledVector(me.v, 0.3); me.v.addScaledVector(dir, me.ground ? -0.9 : -1.4); me.kv += 5.5;
-  fx.ring(o, dir, save.view ? 0.16 : 0.42, save.view ? 0.12 : 0.2, suit.glowCol, save.view ? 0.7 : 2.4); fx.light(o, suit.glowCol, save.view ? 8 : 26); fx.spark(o, dir, suit.glowCol, 5, 6); sfx.blast(); G.shots = (G.shots || 0) + 1;
+  /* no ring from the palm: its lens lights up instead */ fx.light(o, suit.glowCol, save.view ? 8 : 26); fx.spark(o, dir, suit.glowCol, 5, 6); sfx.blast(); G.shots = (G.shots || 0) + 1;
 }
 function salvo() {
   if (G.state !== 'play' || !me.alive || me.ammo < 1) { if (me.ammo < 1) note('Missiles reloading', 1.2); return; }
@@ -327,7 +339,7 @@ const nextCam = () => { camDist = camDist > 8 ? 3.6 : camDist > 5 ? 10 : 6.2; },
 const camWord = () => camDist > 8 ? 'far' : camDist > 5 ? 'normal' : 'near';
 const pickSuit = id => { if (id === suit.id) return; note(SUITS[id].name + ' suit', 1.5); wear(id); };
 if (touch) {
-  tp = makeTouch({ key, mouse, stick, me, G, save, look, cfg: () => suit.cfg, near: () => plug.use(), act: { salvo, dodge, drop, dive, leap, view: nextView, pause, wear: pickSuit, again: launch, cam: () => { nextCam(); note(`Camera ${camWord()}`, 1.2); }, time: () => { nextTime(); note(TIMES[save.time].label, 1.5); }, hud: () => document.body.classList.toggle('nohud') } }); G.touch = tp; tp.layout(vw, vh, rot, safe);
+  tp = makeTouch({ key, mouse, stick, me, G, save, look, cfg: () => suit.cfg, near: () => plug.use(), act: { helmet: () => G.helmet?.toggle(), salvo, dodge, drop, dive, leap, view: nextView, pause, wear: pickSuit, again: launch, cam: () => { nextCam(); note(`Camera ${camWord()}`, 1.2); }, time: () => { nextTime(); note(TIMES[save.time].label, 1.5); }, hud: () => document.body.classList.toggle('nohud') } }); G.touch = tp; tp.layout(vw, vh, rot, safe);
   tp.suits(Object.entries(SUITS).map(([id, s]) => `<button data-wear="${id}"><i style="background:linear-gradient(135deg,${s.main} 0 48%,${s.second} 52%);--g:${s.glow}"></i>${s.name}</button>`).join(''));
   $('keytip').textContent = 'The game is played sideways. These are the buttons on the screen.';
   const row = $('quick'); row.hidden = false; const word = () => { $('q-cam').textContent = `Camera: ${camWord()}`; $('q-time').textContent = `Time: ${TIMES[save.time].label}`; $('q-hud').textContent = document.body.classList.contains('nohud') ? 'Show display' : 'Hide display'; };
@@ -336,13 +348,15 @@ if (touch) {
   const editor = makeEditor({ T: tp, save, store, icon, close: closeHelp }); for (const b of document.querySelectorAll('[data-edit]')) { b.hidden = false; b.onclick = () => editor.open(); }
   if (navigator.vibrate) { $('buzz').checked = save.buzz !== false; $('buzz').onchange = e => { save.buzz = e.target.checked; store(); }; } else $('buzz').closest('label').hidden = true;
 }
+/* Running speed after `t` seconds: a jog, a run after one second, and from there the suit's motors take him to 150 km/h about six seconds later. */
+const dash = t => { const u = clamp((t - 1.1) / ((me.sprint || 0) > 20 ? 6.6 : 5)); return lerp(4, 7.2, smooth(0.15, 1.1, t)) + ((me.sprint || 7.2) - 7.2) * u * (2 - u); };
 const alive0 = () => me.alive && G.state === 'play';
 /* ---------- simulation ---------- */
 const nrm = V(), q0 = new THREE.Quaternion(), q1 = new THREE.Quaternion(), mtx = new THREE.Matrix4();
 function fly(dt) {
   if (room.on || room.foot || room.frozen) room.guard(key, mouse);
   const c = suit.cfg;
-  if (mouse.free && !document.pointerLockElement && !touch && !window.__manual) { const f = x => Math.sign(x) * Math.max(0, Math.abs(x) - 0.12) ** 1.5; look(f(mouse.x) * 1500 * dt, f(mouse.y) * 1100 * dt); }
+  if (mouse.free && !document.pointerLockElement && !touch && !window.__manual) { const f = x => Math.sign(x) * Math.max(0, Math.abs(x) - 0.12) ** 1.5; steer(f(mouse.x) * 1500 * dt, f(mouse.y) * 1100 * dt); }
   { const s = key.Space ? me.sp + dt : 0; if (s > 0.2 && me.sp <= 0.2 && (key.ShiftLeft || key.ShiftRight)) leap(); if (!s && me.sp && me.sp < 0.2 && me.ground && !me.tk && !me.lp && alive0() && (me.hero !== 2 || me.ht > 1)) { me.hero = 0; me.jp = 1e-4; } me.sp = s; }
   if (me.jp) { me.jp += dt; const run = Math.hypot(me.v.x, me.v.z) > 2.6; me.squat = Math.max(me.squat, run ? 0.35 : 1.15); if (!me.ground || !alive0()) me.jp = 0; else if (me.jp > (run ? 0.04 : 0.13)) { me.jp = 0; me.ground = false; me.hop = 1e-4; me.v.y = 6.9; me.p.y += 0.04; me.T.set(0, 0, 0); me.squat = 0; sfx.hop(); } } // a short dip of the knees, then up
   const ax = clamp((key.KeyD || key.ArrowRight ? 1 : 0) - (key.KeyA || key.ArrowLeft ? 1 : 0) + stick.x, -1, 1), az = clamp((key.KeyW || key.ArrowUp ? 1 : 0) - (key.KeyS || key.ArrowDown ? 1 : 0) + stick.y, -1, 1), up = (key.Space && (me.sp > 0.2 && !me.lp || !me.ground && !me.hop) ? 1 : 0) - (key.KeyZ || key.ControlLeft ? 1 : 0);
@@ -354,7 +368,9 @@ function fly(dt) {
   { const push = alive && az > 0.5 && !me.ground && !me.hero && !me.hop && !me.dive && !(me.up && me.up < 1.1), hard = me.v.lengthSq() > 900 ? 1 - me.v.clone().normalize().dot(aimDir) : 0; me.mach = clamp(me.mach + dt * (push ? (boost ? 1 / 8 : 1 / 15) * (1 - 2.2 * hard) : az < 0 ? -0.8 : -0.3)); if (me.ground || me.hero || !alive) me.mach = 0; }
   const TOP = Math.min(c.top || 640 * Math.sqrt(c.speed / 235), me.load?.top || 1e9), WIDE = Math.min(TOP, 760), cruise = lerp(78, TOP, me.mach ** (c.top ? 2 : 1.5)), go = Math.min(boost ? Math.max(c.speed, cruise) : cruise, me.load?.top || 1e9);
   if (me.hop) { me.hop += dt; if (me.ground || me.hero || !alive) me.hop = 0; else if (me.lp ? me.hop > 0.42 : me.sp > 0.24 || me.hop > 2.4) { if (me.lp) { me.up = 1.2; me.lift = 1.2; me.v.y = Math.max(me.v.y, 9); sfx.boost(); fx.ring(me.p.clone().setY(me.p.y - 0.95), V(0, 1, 0), 4.2, 0.5, suit.glowCol, 0.5); jolt(0.22); } else me.up = 0.6; me.lp = 0; me.hop = 0; sfx.ignite(); jolt(0.12); } }
-  leaping(dt, alive); me.pace = me.ground && (az || ax) ? (shift !== me.paced ? 0 : me.pace + dt) : 0; me.paced = shift; // a stroll becomes a brisk walk, a jog becomes a run
+  leaping(dt, alive); me.pace = (me.ground || me.hop) && (az || ax) ? (shift !== me.paced ? 0 : me.pace + dt) : 0; me.paced = shift; // a stroll becomes a brisk walk, a jog becomes a run, and a run kept up becomes a sprint
+  me.sprint = room.on ? 7.2 : room.foot ? 9.6 : 55.6; const calmRun = mouse.l || mouse.r || key.KeyF || key.KeyX || me.f0 > 0 || me.f1 > 0; if (calmRun) me.pace = Math.min(me.pace, 1.1);
+  if (shift && me.pace > 1.1) { const v = Math.hypot(me.v.x, me.v.z), go = V().addScaledVector(flat, az).addScaledVector(right, ax).normalize(), d = v > 3 ? (go.x * me.v.x + go.z * me.v.z) / v : 1; me.pace = Math.max(1.1, me.pace - dt * 9 * clamp(0.9 - d)); if (v < 0.55 * dash(me.pace)) me.pace = Math.max(1.1, me.pace - dt * 20); } // sharp turns and walls cost speed
   const rush10 = c.top && az > 0 ? 900 * me.mach ** 2 : 0; // Tracer keeps pulling long after the others level off
   const v0 = me.v.clone(), below = me.ground ? 0 : (cast(me.p, V(0, -1, 0), 60)?.t ?? 60); me.below = below;
 
@@ -386,12 +402,12 @@ function fly(dt) {
   /* Forces, stepped at 120 Hz or finer: engine thrust with spool-up, gravity, drag that depends on
      body attitude and air density, lift from the fins and body, ground effect, wind and gusts. */
   const n = Math.max(1, Math.ceil(dt * 120)), h = dt / n, hit = V(); let floor = false;
-  const idle = !az && !ax && !up, T = V(), lift = V(), acc = V(), air = V(), wind = V(), want = V();
+  const p0 = me.p.clone(), idle = !az && !ax && !up, T = V(), lift = V(), acc = V(), air = V(), wind = V(), want = V();
   for (let i = 0; i < n; i++) {
     const tt = G.t + i * h, sp = me.v.length();
     if (me.ground) {
-      want.set(0, 0, 0).addScaledVector(flat, az).addScaledVector(right, ax); if (want.lengthSq() > 1) want.normalize(); want.multiplyScalar(alive && me.hero !== 2 ? (shift ? lerp(4, 7.2, smooth(0.15, 1.1, me.pace)) : lerp(1.45, 2.25, smooth(0.9, 2.2, me.pace))) * (1 - 0.8 * smooth(0, 0.95, me.tk)) : 0); if (me.slide && (me.beam > 0.35 || me.big > 0.3) && footing()) want.addScaledVector(flat, me.big > 0.3 ? -0.55 : -0.25);
-      acc.set(want.x - me.v.x, 0, want.z - me.v.z).multiplyScalar(6).clampLength(0, 11); me.v.addScaledVector(acc, h); me.v.y = -2; me.T.multiplyScalar(Math.exp(-6 * h));
+      want.set(0, 0, 0).addScaledVector(flat, az).addScaledVector(right, ax); if (want.lengthSq() > 1) want.normalize(); want.multiplyScalar(alive && me.hero !== 2 ? (shift ? dash(me.pace) : lerp(1.45, 2.25, smooth(0.9, 2.2, me.pace))) * (1 - 0.8 * smooth(0, 0.95, me.tk)) : 0); if (me.slide && (me.beam > 0.35 || me.big > 0.3) && footing()) want.addScaledVector(flat, me.big > 0.3 ? -0.55 : -0.25);
+      acc.set(want.x - me.v.x, 0, want.z - me.v.z).multiplyScalar(6).clampLength(0, 11 + Math.min(36, Math.max(0, sp - 7) * 1.4)); me.v.addScaledVector(acc, h); me.v.y = -2; me.T.multiplyScalar(Math.exp(-6 * h));
     } else {
       const rho = Math.exp(-Math.max(0, me.p.y) / 8500), gust = 0.35 + 0.65 * smooth(20, 500, me.p.y);
       wind.set(4 + Math.sin(tt * 0.31) * 2 + Math.sin(tt * 1.7) * 1.1, Math.sin(tt * 0.83) * 0.9 + Math.sin(tt * 2.3 + 1) * 0.5, 1.5 + Math.cos(tt * 0.43) * 1.8).multiplyScalar(gust);
@@ -424,12 +440,14 @@ function fly(dt) {
       }
     }
   }
+  if (me.ground && !me.dg) { const v = Math.hypot(me.v.x, me.v.z), mx = (me.p.x - p0.x) / dt, mz = (me.p.z - p0.z) / dt; if (v > 0.3 && mx * me.v.x + mz * me.v.z < 0.5 * v * v) { me.v.x = mx; me.v.z = mz; } } // a wall in the way stops the legs too
   { const top = buried(me.p); me.stuck = top === null ? 0 : (me.stuck || 0) + dt; if (me.stuck > 0.15) { me.p.y = top + 1.02; me.v.multiplyScalar(0.2); me.stuck = 0; } } // never left inside a wall
   const spd = me.v.length(), wet = surface(me.p.x, me.p.z) <= SEA + 0.01 && me.p.y < SEA + 2;
+  me.air = me.ground ? 0 : (me.air ?? 9) + dt; // time since his feet left the ground
   if (me.ground) { if (!floor) { me.p.y -= 0.3; const w = collide(me.p, 1, hit); if (!w || w.y < 0.5) { me.ground = false; me.p.y += 0.3; me.v.y = -0.5; me.fall = 0.45; me.T.set(0, 0, 0); } } }
   else if (floor && wet && up < 0 && noteT <= 0) note('You cannot land on water. Fly to the shore first.', 2);
   else if (floor && alive && !wet && me.hero === 2) { me.ground = true; me.v.set(0, 0, 0); }
-  else if (floor && alive && !wet && me.lift <= 0 && up <= 0 && spd < 30) { me.ground = true; me.charge = 0; }
+  else if (floor && alive && !wet && me.lift <= 0 && up <= 0 && (spd < 30 || (me.hop || me.air < 0.8) && spd < 62)) { me.ground = true; me.charge = 0; }
   const far = Math.hypot(me.p.x, me.p.z); if (far > ZONE) { me.v.addScaledVector(V(-me.p.x, 0, -me.p.z).normalize(), Math.min(az > 0 ? 60 : 400, (far - ZONE) * 2) * dt); if (me.v.x * me.p.x + me.v.z * me.p.z > -0.5 * far * me.v.length()) { let d = (Math.atan2(-me.p.x, -me.p.z) - me.yaw) % 6.283; if (d > Math.PI) d -= 6.283; if (d < -Math.PI) d += 6.283; me.yaw += clamp(d, -1, 1) * 1.1 * dt; } // the suit steers itself back towards the city
     if (noteT <= 0) note('Edge of the flight zone. Turning you back.', 1.5); } if (me.p.y > 1500) me.v.y -= (me.p.y - 1500) * dt * 1.5;
   // what the body feels: change of speed plus gravity, smoothed a little for the g meter and the loose limbs
@@ -442,7 +460,9 @@ function fly(dt) {
      strength turns it there, so it has weight, leans into turns and can be knocked about. */
   let quiet = false;
   const fwd = V(me.v.x, 0, me.v.z).length(), wantFly = me.ground || !alive || me.hero ? 0 : me.dive ? 1 : smooth(16, 60, spd) * (az > 0 || idle ? 1 : 0.12); me.fly = lerp(me.fly, wantFly, damp(me.dived ? 11 : me.hero ? 7 : 3.2, dt)); const f = me.fly;
-  const firing = mouse.l || mouse.r || key.KeyF || me.tp > 0.05 || me.f0 > 0 || me.f1 > 0, tf = me.ground && fwd > 0.6 && !firing ? Math.atan2(me.v.x, me.v.z) : me.yaw; let df = (tf - me.face) % 6.283; if (df > Math.PI) df -= 6.283; if (df < -Math.PI) df += 6.283; me.face += df * damp(9, dt);
+  const firing = mouse.l || mouse.r || key.KeyF || me.tp > 0.05 || me.f0 > 0 || me.f1 > 0, 
+    /* Left alone, standing or hovering, the suit keeps facing where it faced and the mouse only carries the camera around it. Moving or firing turns it to the view. */
+    loose = !save.view && alive && !room.on && !room.foot && !room.frozen && !me.load?.carry && !me.hero && !me.dive && !me.tk && !me.dg && !firing && !me.bc && !me.tc && !az && !ax && (me.ground ? fwd < 0.6 : spd < 9), tf = loose ? me.face : me.ground && fwd > 0.6 && !firing ? Math.atan2(me.v.x, me.v.z) : me.yaw; let df = (tf - me.face) % 6.283; if (df > Math.PI) df -= 6.283; if (df < -Math.PI) df += 6.283; me.face += df * damp(loose || !firing ? 9 : 16, dt); me.off = Math.abs(df);
   const vd = spd > 4 ? me.v.clone().divideScalar(spd) : aimDir.clone(), hf = V(Math.sin(me.face), 0, Math.cos(me.face)), sideAcc = me.acc.dot(right);
   me.bank = lerp(me.bank, me.ground ? 0 : clamp(Math.atan2(sideAcc, 12) * lerp(0.25, 1, f) + ax * lerp(0.18, 0.75, f), -1.45, 1.45), damp(8, dt));
   { const D = me.dg, u = D ? clamp(D.t / (D.f ? 0.62 : 0.5)) : 0; me.roll = D?.f ? D.s * 6.283 * smooth(0, 1, u) : 0; me.lean = lerp(me.lean, D && !D.f ? D.s * 0.95 * Math.cos(u * 2.6) : 0, damp(D ? 16 : 7, dt)); me.arc = D?.f ? Math.sin(u * Math.PI) * 1.3 : 0; }
@@ -457,7 +477,7 @@ function fly(dt) {
   me.sway.copy(me.acc).applyQuaternion(q1.copy(me.q).invert());
   me.thrust = me.dive ? 1.3 : !alive || me.hero === 1 || me.hop ? 0 : me.ground ? Math.max(me.bk * 0.7, Math.max(...me.pk) * 0.4) : clamp(me.T.length() / 42 + (boost ? 0.35 : 0) + me.mach * 0.4, 0, 1.35);
   // aim, locks and firing
-  camera.getWorldDirection(nrm); const o = camera.position.clone().addScaledVector(nrm, save.view ? 0.7 : camDist + 0.5), dr = war.ray(o, nrm, 900, 1.6), wl = cast(o, nrm, 900); aimPt.copy(dr && (!wl || dr.t < wl.t + 4) ? dr.d.p : o.clone().addScaledVector(nrm, wl ? wl.t : 700)); G.seen = wl; G.what = null; G.hot = !!(dr && (!wl || dr.t < wl.t)); if (!G.hot) { const t = world.touch(o, nrm, wl ? wl.t : 700, 0.35); if (t) { G.hot = true; G.what = t; aimPt.set(t.x.p.x, t.x.p.y + (t.man && t.x.st !== 'down' ? 1.1 : 0.5), t.x.p.z); } }
+  const peek = Math.abs(me.peekY) + Math.abs(me.peekP) > 0.02; if (peek) nrm.copy(aimDir); else camera.getWorldDirection(nrm); const o = peek ? me.p.clone().addScaledVector(V(0, 1, 0), 1.2).addScaledVector(nrm, 0.7) : camera.position.clone().addScaledVector(nrm, save.view ? 0.7 : camDist + 0.5), dr = war.ray(o, nrm, 900, 1.6), wl = cast(o, nrm, 900); aimPt.copy(dr && (!wl || dr.t < wl.t + 4) ? dr.d.p : o.clone().addScaledVector(nrm, wl ? wl.t : 700)); G.seen = wl; G.what = null; G.hot = !!(dr && (!wl || dr.t < wl.t)); if (!G.hot) { const t = world.touch(o, nrm, wl ? wl.t : 700, 0.35); if (t) { G.hot = true; G.what = t; aimPt.set(t.x.p.x, t.x.p.y + (t.man && t.x.st !== 'down' ? 1.1 : 0.5), t.x.p.z); } }
   // gentle aim assist: shots lead a drone that is close to the crosshair
   { let best = touch ? 0.12 : 0.075; for (const d of war.drones) { const to = V().subVectors(d.p, o), L = to.length(), a = to.angleTo(nrm); if (L < 500 && a < best) { const c = cast(o, to.divideScalar(L), L - d.r); if (!c) { best = a; G.hot = true; aimPt.copy(d.p).addScaledVector(d.v, mouse.r || key.KeyF ? 0 : L / 420); } } } }
   lockT -= dt; if (lockT <= 0) { lockT = 0.2; const old = lockSet.length; lockSet = war.drones.filter(d => !d.hidden).map(d => ({ d, a: V().subVectors(d.p, camera.position).normalize().dot(nrm), L: d.p.distanceTo(me.p) })).filter(x => x.a > 0.86 && x.L < 750).sort((a, b) => b.a - a.a).slice(0, 6).map(x => x.d); if (lockSet.length > old) sfx.lock(); }
@@ -473,7 +493,7 @@ function fly(dt) {
     me.slide = me.ground && !az && !ax && !me.hero && !me.tk && (mouse.l || me.bc > 0 || me.tc > 0 || Math.abs(me.kick) > 0.03); const sv = Math.hypot(me.v.x, me.v.z); // boots scrape over the ground
     if (me.slide && sv > 0.3) for (const k of ['L', 'R']) if (Math.random() < 0.7) { const o = suit.J['an' + k].getWorldPosition(V()); fx.smoke.emit(o.x, me.p.y - 0.95, o.z, me.v.x * 0.4 + (Math.random() - 0.5) * 0.8, 0.5, me.v.z * 0.4 + (Math.random() - 0.5) * 0.8, 0.8, 0.12, 0.6, 0.62, 0.6, 0.57, 0.22, 1.5); if (sv > 1.2) fx.spark(o.setY(me.p.y - 0.97), V(-me.v.x, 1, -me.v.z).normalize(), '#ffc27a', 1, 3); }
   } me.big = lerp(me.big || 0, me.tc >= 1 ? 1 : 0, damp(me.tc >= 1 ? 9 : 12, dt));
-  const beam = me.bc >= 1; if (alive && mouse.l && !want1 && !lotus && me.heat <= 0 && me.en > 0.03) palmFire(); me.beam = lerp(me.beam, beam ? 1 : 0, damp(beam ? 5 : 14, dt));
+  const beam = me.bc >= 1; if (alive && mouse.l && !want1 && !lotus && me.heat <= 0 && me.en > 0.03 && me.off < 1) palmFire(); me.beam = lerp(me.beam, beam ? 1 : 0, damp(beam ? 5 : 14, dt));
   // intent and felt acceleration, turned into the body's axes, drive the hands and feet
   { const want = V().addScaledVector(aimDir, az).addScaledVector(right, ax + (me.dg ? me.dg.s * 1.5 : 0)); want.y += up; want.multiplyScalar(0.8).addScaledVector(me.acc, 0.012).clampLength(0, 1); if (me.ground) want.set(0, 0, 0);
     me.ctl.copy(want).applyQuaternion(q1.copy(me.q).invert()); me.push.lerp(V().copy(me.T).addScaledVector(want, 11).add(V(0, me.ground ? 9 : 2, 0)).normalize().negate(), damp(12, dt)).normalize(); }
@@ -481,16 +501,17 @@ function fly(dt) {
     const tti = me.hero === 1 ? Math.max(0, below - 1) / Math.max(4, -me.v.y) : 9; me.free = lerp(me.free, me.hero === 1 && tti > 0.3 ? 1 : 0, damp(me.hero === 1 ? 7 : 16, dt));
     const to = me.hero === 1 ? (below < 59 ? 1 - smooth(0.05, 0.34, tti) : 0) : me.hero === 2 ? 1 - smooth(1.0, 1.9, me.ht) : 0; me.knee = me.hero ? Math.max(to, me.hero === 2 && me.ht < 0.5 ? 1 : 0) : me.knee < 0.002 ? 0 : me.knee * Math.exp(-9 * dt); }
   const way = V(me.v.x, 0, me.v.z); if (fwd > 0.05) way.divideScalar(fwd).applyQuaternion(q1.copy(me.q).invert()); else way.set(0, 0, 1);
-  const yawRate = me.ground ? 0 : (me.yaw - (me.py ?? me.yaw)) / Math.max(dt, 1e-3); me.py = me.yaw;
+  const yawRate = me.ground || loose ? 0 : (me.yaw - (me.py ?? me.yaw)) / Math.max(dt, 1e-3); me.py = me.yaw;
   { // left standing for a while, he looks over his own armour; any key or shot ends it
     quiet = alive && !room.foot && !room.frozen && me.ground && !az && !ax && !up && !key.Space && !me.jp && !me.lp && !me.tk && !me.hero && me.crouch < 0.08 && spd < 0.3 && !firing && !me.bc && !me.tc; me.still = quiet ? (me.still || 0) + dt : 0; if (!quiet) me.idle = null;
     const W = [7, 6.2, 5.2]; if (quiet && !me.idle && me.still > 7) { me.im = ((me.im ?? -1) + 1) % 3; me.idle = { m: me.im, t: 0 }; if (me.im < 2) sfx.settle(); }
-    if (me.idle) { const I = me.idle, a = I.t; I.t += dt; I.view = save.view; const at = x => a < x && I.t >= x;
-      if (I.m === 0) { if (at(1)) sfx.plate(); if (at(1.45)) sfx.settle(); for (const x of [2.1, 2.9, 4, 4.9]) if (at(x)) sfx.lock(); if (at(6)) sfx.plate(); }
-      if (I.m === 1) { for (const [x, v] of [[1.3, 0.22], [1.75, 0.3], [2.2, 0.4]]) if (at(x)) { me.pk[1] = v; sfx.spark(1); } if (I.t > 3.2 && I.t < 4.7) me.pk[1] = lerp(me.pk[1], 0.55, damp(6, dt)); if (at(3.3)) sfx.catch(); if (at(4.7)) { const o = palm(1); fx.ring(o, hf, 0.5, 0.25, suit.glowCol, 1.2); fx.spark(o, hf, suit.glowCol, 6, 4); me.f1 = 0; sfx.uncharge(); } if (I.t > 1.2 && I.t < 5) fx.light(palm(1), suit.glowCol, 5 * me.pk[1]); }
+    if (me.idle) { const I = me.idle, a = I.t; I.t += dt; I.view = save.view; I.info = { name: suit.cfg.name, energy: me.en, armour: clamp(me.hp / suit.cfg.armour), height: Math.max(0, me.p.y), missiles: me.ammo, max: suit.cfg.missiles }; const at = x => a < x && I.t >= x;
+      if (I.m === 0) { if (at(1)) sfx.plate(); if (at(1.45)) sfx.settle(); for (const x of [2.75, 3.45, 4.2, 4.85]) if (at(x)) sfx.lock(); if (at(6)) sfx.plate(); }
+      if (I.m === 1) { // one soft rise and fall of the palm light
+        const e = 0.16 * smooth(0.9, 2.1, I.t) * (0.85 + 0.15 * Math.sin(I.t * 3.2)) + 0.2 * smooth(3.0, 4.2, I.t); me.pk[1] = 0.6 * e * (1 - smooth(4.5, 5.6, I.t)); if (at(1)) sfx.spark(1); if (at(3.1)) sfx.catch(); if (at(4.6)) sfx.uncharge(); if (I.t > 0.9 && I.t < 5.7) fx.light(palm(1).addScaledVector(hf, 0.3), suit.glowCol, 0.8 * me.pk[1]); }
       if (I.t > W[I.m]) { me.idle = null; me.still = 1.5; } }
   }
-  suit.pose(dt, { t: G.t, fly: me.fly, ground: me.ground && alive, run: fwd, thrust: me.thrust, bank: me.bank, aim: aimPt, arms: [me.f0 > 0 ? 1 : 0, me.f1 > 0 ? 1 : 0], beam: me.beam, brake: az < 0, ctl: me.ctl, push: me.push, yaw: clamp(yawRate * 0.35, -1, 1), roll: me.w.dot(hf), vel: me.v, crouch: me.crouch, sway: me.ground || me.hero ? null : me.sway, takeoff: me.tk ? me.tk * smooth(0.4, 0.55, me.tk) : me.up ? 1.42 : 0, rise: me.up, palms: me.pk, boots: me.bk, spin: me.bc, lotus: me.tp, open: me.to, drop: me.free, hop: me.hop, prep: me.jp || me.lp && !me.hop, see: quiet && save.view && !room.on && !me.idle ? smooth(0.55, 0.95, -me.pitch) : 0, idle: me.idle && me.idle.t < [6.4, 5.7, 4.7][me.idle.m] ? me.idle : null, face: me.face, kick: me.kick, slide: me.slide, brace: me.ground && !az && !ax ? (me.tc || me.bc ? 1 : mouse.l || me.f0 > 0 || me.f1 > 0 ? 0.4 : 0) : 0, recoil: [me.f0, me.f1].map(f => { const t = 0.55 - (f || 0); return f > 0 ? (t < 0.04 ? t / 0.04 : Math.exp(-(t - 0.04) * 10)) : 0; }), kneel: me.knee, since: me.hero === 2 ? me.ht : 0, dir: way, pull: me.acc.dot(hf), carry: me.load?.carry }); suit.root.updateMatrixWorld(true);
+  suit.pose(dt, { t: G.t, fly: me.fly, ground: me.ground && alive, run: fwd, thrust: me.thrust, bank: me.bank, aim: aimPt, arms: [me.f0 > 0 ? 1 : 0, me.f1 > 0 ? 1 : 0], beam: me.beam, brake: az < 0, ctl: me.ctl, push: me.push, yaw: clamp(yawRate * 0.35, -1, 1), roll: me.w.dot(hf), vel: me.v, crouch: me.crouch, sway: me.ground || me.hero ? null : me.sway, takeoff: me.tk ? me.tk * smooth(0.4, 0.55, me.tk) : me.up ? 1.42 : 0, rise: me.up, palms: me.pk, boots: me.bk, spin: me.bc, lotus: me.tp, open: me.to, drop: me.free, hop: me.hop, prep: me.jp || me.lp && !me.hop, see: quiet && save.view && !room.on && !me.idle ? smooth(0.55, 0.95, -me.pitch) : 0, idle: me.idle && me.idle.t < [6.4, 5.7, 4.7][me.idle.m] ? me.idle : null, rest: quiet, face: me.face, kick: me.kick, slide: me.slide, brace: me.ground && !az && !ax ? (me.tc || me.bc ? 1 : mouse.l || me.f0 > 0 || me.f1 > 0 ? 0.4 : 0) : 0, recoil: [me.f0, me.f1].map(f => { const t = 0.55 - (f || 0); return f > 0 ? (t < 0.04 ? t / 0.04 : Math.exp(-(t - 0.04) * 10)) : 0; }), kneel: me.knee, since: me.hero === 2 ? me.ht : 0, dir: way, drive: me.ground && me.pace > 0 && shift && me.sprint > 7.2 && !calmRun ? smooth(me.sprint > 20 ? 26 : me.sprint * 0.92, 5, fwd) : 0, pull: me.acc.dot(hf), carry: me.load?.carry }); suit.root.updateMatrixWorld(true);
   if (me.shot) { const i = me.shot - 1; me.shot = 0; shotOut(i); }
   const src = suit.J.core.getWorldPosition(V());
   const power = suit.cfg.beamK || 1;
@@ -529,26 +550,27 @@ function fly(dt) {
     const M = me.ground ? 0 : spd / 343, near = save.view ? 0.35 : 1; me.brk = me.brk * Math.exp(-4.5 * dt); if (!me.ground) fx.shake = Math.max(fx.shake, 0.55 * smooth(0.82, 0.99, M) * (1 - smooth(1, 1.04, M)) + 0.16 * smooth(5, 10, M));
     if (M > 1.005 && !me.sonic) {
       me.sonic = true; me.mk = 1; me.brk = 1; G.slow = calm ? 0 : 0.7; sfx.sonic(); jolt(0.9); fx.crack(1); if (G.mode !== 'school') note('Sound barrier broken', 1.6);
-      for (let i = 0; i < 90; i++) { const a = Math.random() * 6.283, d = V(Math.cos(a), Math.sin(a), 0).applyQuaternion(q1.setFromUnitVectors(V(0, 0, 1), vd)), w = 16 + Math.random() * 34, b = -4 - Math.random() * 30; fx.glow.emit(me.p.x + d.x * 0.7, me.p.y + d.y * 0.7, me.p.z + d.z * 0.7, me.v.x + d.x * w + vd.x * b, me.v.y + d.y * w + vd.y * b, me.v.z + d.z * w + vd.z * b, 0.25 + Math.random() * 0.45, 0.05, 0.015, 1.6, 1.8, 2, 0.9, 0); } // ice crystals thrown off the cloud
       if (me.p.y < 420) { people.scare(V(me.p.x, 0, me.p.z), 170); for (const s of [-1, 1]) { const d = right.clone().multiplyScalar(s), w = cast(me.p, d, 70); if (w?.b?.o) wreck.glass(me.p.clone().addScaledVector(d, w.t), d, 6); } } // windows on both sides feel it
     } else if (spd < 300) { me.sonic = false; me.mk = 0; }
-    const k = Math.floor(M + 0.02); if (me.sonic && k > me.mk && k >= 2) { me.mk = k; if (G.mode !== 'school') note(`Mach ${k}`, k >= 10 ? 3 : 1.1); if (k >= 10) { me.brk = 1; G.slow = calm ? 0 : 0.4; sfx.sonic(); jolt(0.9); fx.crack(1.25); } else { jolt(0.3); sfx.boom(420); } fx.ring(me.p.clone(), vd, 16, 0.5, suit.glowCol, 0.8); }
+    const k = Math.floor(M + 0.02); if (me.sonic && k > me.mk && k >= 2) { me.mk = k; if (G.mode !== 'school') note(`Mach ${k}`, k >= 10 ? 3 : 1.1); if (k >= 10) { me.brk = 1; G.slow = calm ? 0 : 0.4; sfx.sonic(); jolt(0.9); fx.crack(1.25); } else { jolt(0.3); sfx.boom(420); fx.crack(0.45); } }
     fx.soundwave(dt, suit.J.chest.getWorldPosition(V()).lerp(suit.J.hips.getWorldPosition(V()), 0.6), vd, M, near, suit.glowCol);
   }
   if (spd > 250 && below < 30) { me.wake = (me.wake || 0) - dt; if (me.wake <= 0) { me.wake = 0.12; const y = me.p.y - below; if (y > SEA + 1) { people.scare(V(me.p.x, y, me.p.z), 50); for (let i = 0; i < 5; i++) fx.smoke.emit(me.p.x + (Math.random() - 0.5) * 8, y + 0.5, me.p.z + (Math.random() - 0.5) * 8, me.v.x * 0.12 + (Math.random() - 0.5) * 14, 3 + Math.random() * 5, me.v.z * 0.12 + (Math.random() - 0.5) * 14, 1.6, 1.5, 6, 0.6, 0.57, 0.52, 0.3, 1.6); } } }
   // each footfall lands with its own step, and the leg motors settle when you stop
-  const foot = Math.floor(suit.stride / Math.PI + 1e-6), walking = me.ground && spd > 0.6; if (foot !== me.foot) { if (walking && me.foot !== undefined) sfx.step(foot & 1 ? 1 : -1, clamp(spd / 8)); me.foot = foot; } if (me.walked && !walking && me.ground) sfx.settle(); me.walked = walking;
+  const foot = Math.floor(suit.stride / Math.PI + 1e-6), walking = me.ground && spd > 0.6; if (foot !== me.foot) { if (walking && me.foot !== undefined) { sfx.step(foot & 1 ? 1 : -1, clamp(spd / 8)); if (spd > 9 && !room.on) { if (spd > 24) { jolt(0.05 * smooth(24, 42, spd)); fx.ring(me.p.clone().setY(me.p.y - 0.94), V(0, 1, 0), 1.6, 0.3, '#b8b0a4', 0.22); } const k = smooth(9, 17, spd), y = me.p.y - 0.95, s = foot & 1 ? 0.1 : -0.1, vx = me.v.x / spd, vz = me.v.z / spd; for (let i = 0; i < 3; i++) fx.smoke.emit(me.p.x - vz * s - vx * 0.3, y, me.p.z + vx * s - vz * 0.3, me.v.x * 0.12 + (Math.random() - 0.5) * 1.6, 0.5 + Math.random() * 0.7, me.v.z * 0.12 + (Math.random() - 0.5) * 1.6, 0.6, 0.1, 0.55 + 0.3 * k, 0.6, 0.57, 0.53, 0.2 * k, 1.8); } } me.foot = foot; } if (me.walked && !walking && me.ground) sfx.settle(); me.walked = walking;
   // camera: hangs back under acceleration, clears walls smoothly, and shakes in slow waves rather than frame by frame
   // the camera moves in and swings a little to the side for the take-off and the kneel, then eases back behind
   const close = me.hero === 2 && me.ht < 1.35 ? 1 : me.tk ? 0.6 : me.up && me.up < 1 ? 0.45 : 0; me.cinV = damp2(me, close, dt); const look = aimDir.clone(); if (me.cin > 0.001) { look.applyAxisAngle(V(0, 1, 0), calm ? 0 : me.cin * -0.95); look.y = lerp(look.y, -0.16, me.cin * 0.7); look.normalize(); }
+  { const far = Math.abs(me.peekY) + Math.abs(me.peekP) > 1e-4; if (!peeking() || save.view) { me.peekY = far ? Math.atan2(Math.sin(me.peekY), Math.cos(me.peekY)) * (1 - damp(7, dt)) : 0; me.peekP = far ? me.peekP * (1 - damp(7, dt)) : 0; } if (far) { const p = clamp(Math.asin(clamp(look.y, -1, 1)) + me.peekP, -1.5, 1.5), y = Math.atan2(look.x, look.z) + me.peekY; look.set(Math.sin(y) * Math.cos(p), Math.sin(p), Math.cos(y) * Math.cos(p)); } } // Alt: a look around in full flight; it swings back when let go
   { const M = me.ground || calm ? 0 : spd / 343; me.push1 = lerp(me.push1 ?? 0, me.sonic ? 0 : smooth(0.8, 0.97, M), damp(me.sonic ? 2.6 : 4, dt)); } // it moves in as the barrier nears, and is thrown back when it breaks
   { const to = 1 - smooth(18, 75, spd); me.snug = lerp(me.snug ?? to, to, damp(to > (me.snug ?? to) ? 1.3 : 2.4, dt)); } // close when slow, back when fast
-  const rush = calm ? 0 : smooth(240, WIDE, spd), fast = smooth(60, c.speed, spd), dist = Math.min(lerp(camDist, camDist * (camDist > 5 && camDist < 8 ? 0.64 : 0.82), me.snug), camDist * (1 - 0.42 * me.cin * smooth(3.4, 6, camDist))) * (1 + me.fly * 0.1 + fast * 0.06) * (1 - 0.36 * me.push1), lagTo = me.acc.clone().multiplyScalar(-0.016).clampLength(0, 1.1); me.lag.lerp(lagTo, damp(4, dt));
-  const tgt = me.p.clone().addScaledVector(V(0, 1, 0), 0.95 + me.fly * 0.5 - me.knee * 0.35), side = camDist < 5 ? 0.8 : 0.75 * (1 - me.fly * 0.6) * (1 - me.cin), beside = side > 0.05 ? cast(tgt, right, side + 0.4) : null; me.sway2 = lerp(me.sway2 ?? side, beside ? Math.max(0, beside.t - 0.4) : side, damp(beside ? 24 : 4, dt)); if (beside) me.sway2 = Math.min(me.sway2, Math.max(0, beside.t - 0.15)); // the shoulder view never reaches into a wall
+  const rush = calm ? 0 : smooth(240, WIDE, spd), fast = smooth(60, c.speed, spd), dist = Math.min(lerp(camDist, camDist * (camDist > 5 && camDist < 8 ? 0.74 : 0.82), me.snug), camDist * (1 - 0.42 * me.cin * smooth(3.4, 6, camDist))) * (1 + me.fly * 0.1 + fast * 0.06) * (1 - 0.36 * me.push1), lagTo = me.acc.clone().multiplyScalar(-0.016).clampLength(0, 1.1); me.lag.lerp(lagTo, damp(4, dt));
+  const tgt = me.p.clone().addScaledVector(V(0, 1, 0), (camDist < 5 ? 0.95 : 1.2) + me.fly * 0.3 - me.knee * 0.35), side = camDist < 5 ? 0.8 : 0, // in the middle of the picture, with the crosshair just over his head
+     beside = side > 0.05 ? cast(tgt, right, side + 0.4) : null; me.sway2 = lerp(me.sway2 ?? side, beside ? Math.max(0, beside.t - 0.4) : side, damp(beside ? 24 : 4, dt)); if (beside) me.sway2 = Math.min(me.sway2, Math.max(0, beside.t - 0.15)); // the shoulder view never reaches into a wall
   tgt.addScaledVector(right, me.sway2); if (!beside) tgt.add(me.lag); const back = look.clone().negate(), blk = cast(tgt, back, dist + 0.6);
   const need = blk ? Math.max(0.9, blk.t - 0.5) : dist; G.cd = lerp(G.cd ?? dist, need, damp(need < G.cd ? 22 : 3, dt)); if (blk) G.cd = Math.min(G.cd, Math.max(0.9, blk.t - 0.15)); camera.position.copy(tgt).addScaledVector(back, G.cd); camera.position.y = Math.max(camera.position.y, surface(camera.position.x, camera.position.z) + 0.4);
   const sh = calm || !save.shake ? 0 : fx.shake * 0.11, tq = G.t; camera.up.set(0, 1, 0); camera.lookAt(camera.position.clone().add(look)); if (sh > 0.001) { camera.position.addScaledVector(right, Math.sin(tq * 37) * sh).addScaledVector(V(0, 1, 0), Math.sin(tq * 43 + 1) * sh); camera.rotateZ(Math.sin(tq * 31) * sh * 0.12); } camera.rotateZ(calm ? 0 : -me.bank * 0.12 * me.fly);
-  const fov = 60 + fast * (calm ? 6 : 20) + rush * 24 + me.brk * 16, nr = clamp(G.cd * 0.35, 0.3, 2.2); camera.fov = lerp(camera.fov, fov, damp(3, dt)); camera.near = lerp(camera.near, nr, nr < camera.near ? 1 : damp(4, dt)); camera.updateProjectionMatrix(); lens.uniforms.uBlur.value = calm || !save.blur ? 0 : lerp(lens.uniforms.uBlur.value, (fast * (boost ? 0.45 : 0.15) + rush * 0.7) * (touch ? 0.25 : 1), damp(3, dt)); lens.uniforms.uWarp.value = save.blur ? rush + me.brk * 1.4 : 0; fx.streak(camera.position, me.v, me.ground ? 0 : calm ? 0 : smooth(130, WIDE, spd) ** 1.3, suit.glowCol);
+  const fov = 60 + (me.ground && !room.on && !calm ? 9 * smooth(8, 17, spd) + 11 * smooth(17, 42, spd) : 0) + fast * (calm ? 6 : 20) + rush * 24 + me.brk * 16, nr = clamp(G.cd * 0.35, 0.3, 2.2); camera.fov = lerp(camera.fov, fov, damp(3, dt)); camera.near = lerp(camera.near, nr, nr < camera.near ? 1 : damp(4, dt)); camera.updateProjectionMatrix(); lens.uniforms.uBlur.value = calm || !save.blur ? 0 : lerp(lens.uniforms.uBlur.value, (fast * (boost ? 0.45 : 0.15) + rush * 0.7) * (touch ? 0.25 : 1), damp(3, dt)); lens.uniforms.uWarp.value = save.blur ? rush : 0; fx.streak(camera.position, me.v, me.ground ? 0 : calm ? 0 : smooth(130, WIDE, spd) ** 1.3, suit.glowCol);
   eyes(dt, right, f, fov);
   if (G.mode === 'gates') { const g = gates[G.gate]; if (G.running) G.time += dt; gates.forEach((m, i) => { m.visible = i >= G.gate; m.material = gateMat[i === G.gate ? 1 : 0]; });
     if (g && me.p.distanceTo(g.position) < 13.5) { G.running = true; sfx.ring(); fx.ring(g.position.clone(), me.v.lengthSq() > 1 ? me.v : aimDir, 26, 0.6, '#ffb48a', 1.2); G.gate++; me.en = Math.min(1, me.en + 0.3); if (G.gate === gates.length) { G.running = false; const best = !save.gate || G.time < save.gate; plug.tell('end', 'gates', { time: G.time, best }); if (best) save.gate = G.time; store(); note(`Finished in ${G.time.toFixed(1)} s${best ? ', your best yet' : ` (best ${save.gate.toFixed(1)} s)`}. Fly through the first gate to go again.`, 7); G.gate = 0; G.time = 0; } } }
@@ -587,23 +609,24 @@ function showroom(dt) {
 }
 G.update = dt => {
   if (G.state === 'pause') return; G.t += dt; U.uTime.value = G.t; suit.assemble(dt); if (tp && G.state === 'play') tp.tick(dt);
-  if (G.state === 'menu') showroom(dt); else { if (camera.view) camera.clearViewOffset(); if (!room.busy) fly(dt); if (room.on) room.update(dt); else { war.update(dt, me, camera.position, G.t, G.mode === 'patrol' || !!plug.mode?.mode.waves); if (G.mode === 'school') teach(dt); if (G.mode === 'rampage') rampage(dt); if (me.load?.pull && !me.ground) me.v.y -= me.load.pull * dt; plug.update(dt); room.near(); } } room.door(dt); if (!room.on) streets(dt);
+  if (G.state === 'menu') showroom(dt); else { if (camera.view) camera.clearViewOffset(); if (!room.busy) fly(dt); if (room.on) room.update(dt); else { war.update(dt, me, camera.position, G.t, G.mode === 'patrol' || !!plug.mode?.mode.waves); if (G.mode === 'school') teach(dt); if (G.mode === 'rampage') rampage(dt); if (me.load?.pull && !me.ground) me.v.y -= me.load.pull * dt; plug.update(dt); room.near(); } } room.door(dt); if (!room.on) streets(dt); plug.frame(dt);
   G.hurt = Math.max(0, (G.hurt || 0) - dt * 2.5); lens.uniforms.uHurt.value = G.hurt; G.hitT = (G.hitT || 0) - dt; noteT -= dt; if (noteT <= 0) $('note').classList.remove('on');
   // the full copy up close, from further away on a computer that has speed to spare; the half metre between in and out stops it flipping
   const full = (save.quality === 'auto' ? level : QUAL[save.quality] ?? 3) >= 4 ? 4.9 : 3.1; suit.detail(G.state === 'menu' || camera.position.distanceTo(suit.root.position) < full + (suit.near ? 0.5 : 0)); fx.update(dt, vh * renderer.getPixelRatio() / 2); hud();
 };
 const sunV = V(), mid = V(), waveV = V();
+const seenAt = V(), gone = V();
 G.render = () => {
   if (room.on || room.busy) return room.render();
-  const play = G.state !== 'menu'; sky.follow(mid.copy(suit.root.position).setY(suit.root.position.y + (play ? 0.9 : 1)), play ? aimDir : null, play ? 260 : 45); city.update(camera.position);
+  const play = G.state !== 'menu'; sky.follow(mid.copy(suit.root.position).setY(suit.root.position.y + (play ? 0.9 : 1)), play ? aimDir : null, play ? 260 : 45); camera.updateMatrixWorld(); city.update(camera.position, camera);
   { // the eye opens up in a shaded street and closes again above the roofs
-    const c = camera.position, low = play && surface(c.x, c.z) === 0 ? 1 - smooth(25, 170, c.y) : 0; G.eyeT = (G.eyeT || 0) + 1; if (low > 0 && G.eyeT % 12 === 0) G.shadeV = cast(suit.root.position.clone().add(V(0, 1.2, 0)), U.uSunDir.value, 600) ? 1 : 0; const want = 1 + low * (0.12 + 0.5 * (G.shadeV || 0)) * (1 - 0.6 * U.uNight.value); G.eye = lerp(G.eye ?? 1, want, 0.03); renderer.toneMappingExposure = TIMES[save.time].exp * G.eye; }
-  reflect(); renderer.setRenderTarget(post.scene); renderer.render(scene, camera);
+    const c = camera.position, low = play && surface(c.x, c.z) === 0 ? 1 - smooth(25, 170, c.y) : 0; G.eyeT = (G.eyeT || 0) + 1; if (low > 0 && G.eyeT % 12 === 0) G.shadeV = cast(suit.root.position.clone().add(V(0, 1.2, 0)), U.uSunDir.value, 600) ? 1 : 0; const want = 1 + low * (0.12 + 0.5 * (G.shadeV || 0)) * (1 - 0.6 * U.uNight.value); G.eye = lerp(G.eye ?? 1, want, 0.03); renderer.toneMappingExposure = sky.exp * G.eye; }
+  reflect(); post.begin(camera, gone.copy(suit.root.position).sub(seenAt), play ? camera.position.distanceTo(suit.root.position) + 2.6 : 0); seenAt.copy(suit.root.position); renderer.setRenderTarget(post.scene); renderer.render(scene, camera);
   sunV.copy(U.uSunDir.value).transformDirection(camera.matrixWorldInverse); const front = smooth(0.1, 0.5, -sunV.z); sunV.copy(U.uSunDir.value).multiplyScalar(5000).add(camera.position).project(camera);
-  { const l = fx.lens, w = lens.uniforms.uWave.value; let k = 0; if (play && l?.on && !calm) { waveV.copy(l.p).project(camera); if (waveV.z < 1) { k = l.k; w.set(waveV.x * 0.5 + 0.5, waveV.y * 0.5 + 0.5, l.r, k); } else if (save.view) { k = l.k; w.set(0.5, 0.5, l.r, k); } } if (!k) w.w = 0; lens.uniforms.uCrack.value = k ? l.crack : 0; }
+  { const l = fx.lens, w = lens.uniforms.uWave.value; let k = 0; if (play && l?.on && !calm) { waveV.copy(l.p).project(camera); if (waveV.z < 1) { k = l.k; w.set(waveV.x * 0.5 + 0.5, waveV.y * 0.5 + 0.5, l.r, k); } else if (save.view) { k = l.k; w.set(0.5, 0.5, l.r, k); } } if (!k) w.w = 0; }
   post.render(camera, sunV.set(sunV.x * 0.5 + 0.5, sunV.y * 0.5 + 0.5, front));
 };
-Object.assign(G, { me, war, wreck, people, traffic, world, cast, collide, buried, fx, sky, suit, city, key, mouse, camera, renderer, launch, pause, menu, wear, salvo, gates, scene, post, gpu, view: (o, z = 1) => { orbit = o; zoom = z; } });
+Object.assign(G, { quality: () => save.quality === 'auto' ? level : QUAL[save.quality] ?? 3, me, war, wreck, people, traffic, world, cast, collide, buried, fx, sky, suit, city, key, mouse, camera, renderer, launch, pause, menu, wear, salvo, gates, scene, post, gpu, view: (o, z = 1) => { orbit = o; zoom = z; } });
 
 /* ---------- head-up display ---------- */
 const shown = {}, put = (id, t) => { t = String(t); if (shown[id] !== t) $(id).textContent = shown[id] = t; }; // touching the page only when a number changes
@@ -615,12 +638,15 @@ function hud() {
   const line = (...p) => { c.beginPath(); c.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]); const st = c.strokeStyle, lw = c.lineWidth; c.strokeStyle = 'rgba(0,0,0,.35)'; c.lineWidth = lw + 2; c.stroke(); c.strokeStyle = st; c.lineWidth = lw; c.stroke(); };
   const words = (t, x, y) => { const f = c.fillStyle; c.fillStyle = 'rgba(0,0,0,.55)'; c.fillText(t, x + 1, y + 1); c.fillStyle = f; c.fillText(t, x, y); }; // a plain dark edge instead of a soft shadow, which is slow to draw
   // crosshair: four ticks that close in on a target
-  c.strokeStyle = G.hot ? hot : ink; c.lineWidth = 2; const g = G.hot ? 7 : 11; for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) line(cx + x * g, cy + y * g, cx + x * (g + 7), cy + y * (g + 7)); if (G.hitT > 0) { c.strokeStyle = hot; for (const [x, y] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) line(cx + x * 5, cy + y * 5, cx + x * 11, cy + y * 11); }
-  const glass = save.view === 2 && me.alive;
-  // armour and energy arcs around the crosshair
-  const arc = (r, a0, a1, v, col) => { c.lineWidth = 4; c.strokeStyle = 'rgba(243,239,226,.22)'; c.beginPath(); c.arc(cx, cy, r, a0, a1); c.stroke(); if (v > 0.005) { c.strokeStyle = col; c.beginPath(); c.arc(cx, cy, r, lerp(a1, a0, v), a1); c.stroke(); } };
-  const Rr = Math.min(118, vw * 0.24, touch ? vh * 0.24 : 999), hp = me.hp / suit.cfg.armour; if (!glass) { c.save(); c.translate(cx * 2, 0); c.scale(-1, 1); arc(Rr, -0.6, 0.6, me.en, me.spent ? hot : glow); c.restore(); arc(Rr, -0.6, 0.6, hp, hp < 0.35 ? hot : ink);
-  c.font = '600 13px Saira, sans-serif'; c.fillStyle = ink; c.textAlign = 'right'; if (!touch || vw > 720) words(me.spent ? 'Recharging' : 'Energy', cx - Rr * 0.83 - 10, cy + Rr * 0.57 + 18); c.textAlign = 'left'; if (!touch || vw > 720) words('Armour', cx + Rr * 0.83 + 10, cy + Rr * 0.57 + 18); }
+  c.strokeStyle = G.hot ? hot : ink; c.lineWidth = 2; const g = G.hot ? 7 : 11; if (Math.abs(me.peekY) + Math.abs(me.peekP) < 0.05) for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) line(cx + x * g, cy + y * g, cx + x * (g + 7), cy + y * (g + 7)); if (G.hitT > 0) { c.strokeStyle = hot; for (const [x, y] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) line(cx + x * 5, cy + y * 5, cx + x * 11, cy + y * 11); }
+  const glass = save.view === 2 && me.alive && !G.bare; // no display while the helmet is open
+  /* Energy and armour: two bars in the bottom left corner. On a phone the thumb is there, so they sit under the speed. */
+  if (!glass) {
+    const hp = clamp(me.hp / suit.cfg.armour), u = touch ? tp.u : 1, w = touch ? 118 * u : Math.min(260, vw * 0.24), x = touch ? safe[3] + 24 + 76 * u : 24, y = touch ? safe[0] + 48 + 52 : vh - 64, step = touch ? 21 : 34;
+    c.font = `600 ${touch ? 12 : 14}px Saira, sans-serif`; [[me.spent ? 'Recharging' : 'Energy', me.en, me.spent ? hot : '#7df2d6'], ['Armour', hp, hp < 0.35 ? hot : ink]].forEach(([name, v, col], i) => {
+      const Y = y + i * step; c.fillStyle = ink; c.textAlign = 'left'; words(name, x, Y); c.textAlign = 'right'; words(`${Math.ceil(v * 100 - 0.01)}%`, x + w, Y); c.fillStyle = 'rgba(0,0,0,.4)'; c.fillRect(x - 1, Y + 5, w + 2, touch ? 5 : 8); c.fillStyle = 'rgba(243,239,226,.22)'; c.fillRect(x, Y + 6, w, touch ? 3 : 6); c.fillStyle = col; c.fillRect(x, Y + 6, w * clamp(v), touch ? 3 : 6); });
+  }
+  c.font = '600 13px Saira, sans-serif';
   // targets
   const mark = (p, label, col, box, locked) => {
     pr.copy(p).project(camera); const behind = pr.z > 1, x = (pr.x * 0.5 + 0.5) * vw, y = (-pr.y * 0.5 + 0.5) * vh, m = 34; c.strokeStyle = c.fillStyle = col; c.lineWidth = 2;
@@ -633,7 +659,7 @@ function hud() {
   plug.hud({ c, mark, words, line, ink, hot, glow, vw, vh, touch });
   if (me.p.distanceTo(HOME) > 500) mark(V(0, 432, 0), 'Lodestar Tower', 'rgba(243,239,226,.7)', 6);
   // what was just hit
-  const px0 = touch ? safe[3] + 86 * tp.u : cx + Rr + 26; c.textAlign = 'left'; pops.forEach((q, i) => { c.globalAlpha = clamp((2.6 - q.t) * 2) * clamp(q.t * 9); c.font = '600 16px Saira, sans-serif'; c.fillStyle = ink; words(`${q.text}${q.k > 1 ? ` x${q.k}` : ''}`, px0, cy - 34 + i * 22); if (scoring()) { const w = c.measureText(`${q.text}${q.k > 1 ? ` x${q.k}` : ''}`).width; c.fillStyle = hot; words(`+${q.n}`, px0 + 8 + w, cy - 34 + i * 22); } }); c.globalAlpha = 1; c.font = '600 13px Saira, sans-serif';
+  const px0 = touch ? safe[3] + 86 * tp.u : cx + 144; c.textAlign = 'left'; pops.forEach((q, i) => { c.globalAlpha = clamp((2.6 - q.t) * 2) * clamp(q.t * 9); c.font = '600 16px Saira, sans-serif'; c.fillStyle = ink; words(`${q.text}${q.k > 1 ? ` x${q.k}` : ''}`, px0, cy - 34 + i * 22); if (scoring()) { const w = c.measureText(`${q.text}${q.k > 1 ? ` x${q.k}` : ''}`).width; c.fillStyle = hot; words(`+${q.n}`, px0 + 8 + w, cy - 34 + i * 22); } }); c.globalAlpha = 1; c.font = '600 13px Saira, sans-serif';
   if (glass) visor(c); if (touch) drawMap(c, safe[3] + 14 + 38 * tp.u, safe[0] + 12 + 38 * tp.u, 38 * tp.u, around(RANGE()), glow); c.font = '600 13px Saira, sans-serif'; c.lineCap = 'round';
   // compass
   const w = Math.min(420, vw * (touch ? 0.3 : 0.55)), deg = ((180 - me.yaw / D) % 360 + 360) % 360; c.save(); if (glass) c.translate(0, vh * 0.05); c.beginPath(); c.rect(cx - w / 2, 0, w, 60); c.clip(); c.textAlign = 'center';
@@ -653,12 +679,13 @@ function drawMenu() {
   const seg = (k, l, o) => `<fieldset><legend>${l}</legend><div class="seg">${Object.entries(o).map(([v, n]) => `<button data-k="${k}" data-v="${v}" aria-pressed="${(c[k] ?? 1) == v}">${n.label || n}</button>`).join('')}</div></fieldset>`;
   const same = v => v[0] === c.main && v[1] === c.second && v[2] === c.glow && v[3] === c.finish;
   $('custom').innerHTML = `<fieldset><legend>Paint scheme</legend><div class="schemes">${Object.entries(SCHEMES[save.suit]).map(([n, v]) => `<button data-scheme="${n}" aria-pressed="${same(v)}"${plug.locked(save.suit, n) ? ` disabled title="${esc(plug.locked(save.suit, n))}"` : ''}><i style="background:linear-gradient(90deg,${v[0]} 0 50%,${v[1]} 50% 82%,${v[2]} 82%)"></i>${n}${plug.locked(save.suit, n) ? `<small>${esc(plug.locked(save.suit, n))}</small>` : ''}</button>`).join('')}</div></fieldset>` + sw('main', 'Main plates') + sw('second', 'Second plates') + sw('glow', 'Core and thruster light') + seg('finish', 'Finish', FINISH) + seg('wear', 'Paint condition', WEAR) + '<button class="plain" data-reset>Reset this suit</button>';
-  $('modes').innerHTML = Object.entries(MODES).map(([id, m]) => `<button role="radio" aria-checked="${id === save.mode}" data-mode="${id}">${touch && m.short || m.name}</button>`).join(''); $('modes').dataset.n = Object.keys(MODES).length > 6 ? 'many' : Object.keys(MODES).length > 5 ? 'six' : 'few'; $('modetext').textContent = MODES[save.mode].text + (MODES[save.mode].more?.() || '') + (save.mode === 'rampage' && save.wreck ? ` Best score ${save.wreck}.` : save.mode === 'patrol' && save.best ? ` Best score ${save.best}.` : save.mode === 'gates' && save.gate ? ` Best time ${save.gate.toFixed(1)} s.` : '');
+  $('modes').innerHTML = Object.entries(MODES).map(([id, m]) => `<button role="radio" aria-checked="${id === save.mode}" data-mode="${id}">${touch && m.short || m.name}</button>`).join(''); $('modes').dataset.n = Object.keys(MODES).length === 4 ? 'four' : Object.keys(MODES).length > 6 ? 'many' : Object.keys(MODES).length > 5 ? 'six' : 'few'; $('modetext').textContent = MODES[save.mode].text + (MODES[save.mode].more?.() || '') + (save.mode === 'rampage' && save.wreck ? ` Best score ${save.wreck}.` : save.mode === 'patrol' && save.best ? ` Best score ${save.best}.` : save.mode === 'gates' && save.gate ? ` Best time ${save.gate.toFixed(1)} s.` : '');
+  $('mapseg').innerHTML = [['home', 'Lodestar City'], ['newyork', 'Manhattan']].map(([id, n]) => `<button role="radio" aria-checked="${(id === 'newyork') === NY}" data-map="${id}">${n}</button>`).join('');
   $('times').innerHTML = Object.entries(TIMES).map(([id, t]) => `<button role="radio" aria-checked="${id === save.time}" data-time="${id}">${t.label}</button>`).join('');
 }
 $('panel').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; audio.start(); audio.setVolume(save.vol); sfx.click(); const d = b.dataset, focus = Object.entries(d).map(([k, v]) => `[data-${k}="${v}"]`).join('');
-  if (d.suit && d.suit !== save.suit) wear(d.suit); if (d.mode) save.mode = d.mode; if (d.time) setTime(d.time);
+  if (d.suit && d.suit !== save.suit) wear(d.suit); if (d.mode) save.mode = d.mode; if (d.map) { if ((d.map === 'newyork') === NY) return; save.map = d.map; store(); if (/room=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); $('modetext').textContent = 'Loading the other map. Press Start when the page is back.'; setTimeout(() => location.reload(), 60); return; } if (d.time) setTime(d.time);
   if (d.k) custom(d.k, d.k === 'wear' ? +d.v : d.v); if (d.scheme) SCHEMES[save.suit][d.scheme].forEach((v, i) => custom(['main', 'second', 'glow', 'finish'][i], v)); if ('reset' in d) { delete save.custom[save.suit]; wear(save.suit); }
   if (focus) { store(); drawMenu(); $('panel').querySelector(focus)?.focus(); }
 });
@@ -679,8 +706,9 @@ const kit = G.kit = {
   retune() { const c = cfg(save.suit), full = me.hp >= suit.cfg.armour; for (const k of ['speed', 'top', 'armour', 'missiles', 'blast', 'turn', 'beamK', 'drain']) if (c[k] === undefined) delete suit.cfg[k]; else suit.cfg[k] = c[k]; me.hp = full ? c.armour : Math.min(me.hp, c.armour); if (G.state === 'menu') drawMenu(); },
   finish(text, result = {}) { if (G.over) return; G.over = true; plug.tell('end', G.mode, result); note(`${text} ${touch ? 'Tap Again' : 'Press Enter'} to go again.`, 9); },
   trouble: e => trouble(e),
+  rebake() { city.update(HOME); sky.bake(G.actors(), false); }, // the sky has changed: renew what surfaces reflect
 };
-await plug.load(kit, MODES); if (!MODES[save.mode]) save.mode = 'free'; kit.retune();
+await plug.load(kit, MODES); if (NY) for (const id in MODES) if (!NY_MODES.includes(id)) delete MODES[id]; if (!MODES[save.mode]) save.mode = 'free'; kit.retune();
 resize(); reset(); menu(); await step(80, 'Loading the sounds'); if (!window.__manual) await audio.prepare(k => step(80 + k * 10, 'Loading the sounds')); await step(92, 'Warming up the shaders');
 fx.makeAir(); // so that breaking the barrier for the first time never has to wait for its shaders
 G.actors = () => [...plug.actors(), suit.root, traffic.m, traffic.far, people.blob, ...people.sets.map(s => s.m), fx.dm, war.bm, war.mm, ...gates, ...war.drones.map(d => d.g), fx.smoke.mesh, fx.glow.mesh].filter(Boolean);
@@ -698,18 +726,24 @@ const warm = async () => {
   }
   extra.forEach(m => scene.remove(m)); renderer.shadowMap.autoUpdate = auto; await step(85, 'Drawing the city shadows'); setTime(save.time); await finished('city shadows');
   await step(88, 'Drawing the first small picture'); setLevel(0, 0); G.render(); await finished('the first picture'); if (window.__manual) { level = 3; resize(); G.render(); return; }
-  // measure, then grow the picture only while the card stays well inside its time
-  G.bench = []; for (let at = 0; ; at++) {
-    await step(90 + at, `Measuring picture size ${at + 1}`); level = at; resize(); let best = 1e9; for (let i = 0; i < 4; i++) { G.render(); best = Math.min(best, await finished(`measuring size ${at + 1}`)); } G.bench.push(Math.round(best * 10) / 10);
-    if (at === 0 && best > LIMIT) halt(`the smallest picture took ${Math.round(best)} ms`); if (best > 13 && at) { level = at - 1; break; } if (best > 9 || at === LEVELS.length - 2) break;
+  /* Measure, then grow the picture only while the card stays well inside its time. Waiting for the card has a delay of its own, several
+     milliseconds, so one picture is timed and then seven in a row: the difference is what six really cost. */
+  const shots = async (n, what) => { const t = performance.now(); for (let i = 0; i < n; i++) G.render(); await finished(what); return performance.now() - t; };
+  G.bench = []; let first = 0; for (let at = 0; ; at++) {
+    const what = `Measuring picture size ${at + 1}`; await step(90 + at, what); level = at; resize(); await shots(1, what); let one = await shots(1, what), cost = one; if (!at) first = one; if (at === 0 && one > LIMIT) halt(`the smallest picture took ${Math.round(one)} ms`);
+    if (touch) break; if (one < 40) { one = Math.min(one, await shots(1, what)); cost = Math.max(0.1, (await shots(7, what) - one) / 6); } G.bench.push(Math.round(cost * 10) / 10);
+    if (cost > 9 && at) { level = at - 1; break; } if (cost > 5.5 || at === LEVELS.length - 1 || at > 2 && LEVELS[at][0] >= (devicePixelRatio || 1)) break;
   }
   /* A phone's card runs slowly until there is steady work, so what is measured here says little. It starts with a clear picture and
      tune() makes it smaller within seconds if frames come late. */
-  if (touch) { const ms = G.bench[0]; level = Math.max(level, ms < 25 ? 4 : ms < 45 ? 3 : 2); resize(); wait = 4; return; }
+  if (touch) { G.bench.push(Math.round(first * 10) / 10); level = first < 25 ? 4 : first < 45 ? 3 : 2; resize(); await shots(1, 'the first full picture'); wait = 4; return; }
   top = Math.min(top, level + 1); resize(); wait = 6;
 };
 if (window.__manual) level = 3;
-let last = performance.now(), frames = 0, since = last, slow = 0, easy = 0, top = LEVELS.length - 2, tried = -1, wait = 6, from = null, fixed = false, pace = 0;
+let last = performance.now(), frames = 0, since = last, slow = 0, easy = 0, top = LEVELS.length - 1, tried = -1, wait = 6, from = null, fixed = false, pace = 0;
+/* How often this screen can show a new picture (60, 90 or 120 times a second), taken from its own beat. A quick screen is kept fed first and
+   the picture grows after that; but it is not made smaller than MID for the last frames above 60. */
+let hz = 60, tick = 0, beats = 0; const beat = new Float32Array(40), MID = touch ? 2 : 4, aim = () => level > MID ? hz : 60;
 function setLevel(n, w = 4) { level = clamp(n, 0, top); slow = easy = 0; wait = w; resize(); }
 /* Twice a second, and only in flight: a smaller picture when frames come late, a larger one after a long smooth stretch. */
 function tune(now) {
@@ -719,28 +753,29 @@ function tune(now) {
   if (save.quality !== 'auto' || document.hidden || G.state !== 'play' || fixed) return; if (wait > 0) { wait--; return; }
   if (pace) { const was = pace; pace = 0; if (fps < was * 0.8) { top = level - 1; setLevel(top); return; } } // on a fast screen a larger picture can cost speed and still pass 57
   if (from && level <= from.level - 2) { if (fps < from.fps * 1.12) { fixed = true; setLevel(from.level); return; } from = null; } // a smaller picture did not help, so something else sets the pace (battery saving, for example)
-  if (fps < 54 && level > 0) { easy = 0; if (++slow >= 3) { from ||= { level, fps }; if (level === tried) { top = level - 1; from = null; } setLevel(level - (touch && fps < 40 ? 2 : 1)); } } // a level that proved too heavy is not tried again
-  else { slow = 0; if (fps > 57) { from = null; if (level < top && ++easy >= (touch ? 6 : 12)) { if (touch) pace = fps; tried = level + 1; setLevel(level + 1); } } }
+  const goal = aim(); if (fps < goal * 0.9 && level > 0) { easy = 0; if (++slow >= 3) { from ||= { level, fps }; if (level === tried) { top = level - 1; from = null; } setLevel(level - (touch && fps < 40 ? 2 : 1)); } } // a level that proved too heavy is not tried again
+  else { slow = 0; if (fps > goal * 0.95) { from = null; if (level < top && ++easy >= (touch ? 6 : 12)) { if (touch) pace = fps; tried = level + 1; setLevel(level + 1); } } }
 }
 /* If anything goes wrong, say so on the screen instead of standing still. */
 var told = 0; function trouble(e) { console.error(e); if (told++ || BOOT.stopped) return; const m = $('slow'); m.textContent = `Something went wrong, please send this line to whoever shared the game with you: ${e?.message || e} (${String(e?.stack || '').match(/\w+\.js[^)\s]*/)?.[0] || 'no place given'}; ${gpu})`; m.hidden = false; m.classList.add('always'); }
 const ours = e => { if (/\/js\/\w+\.js|three/.test(e?.stack || '')) trouble(e); }; addEventListener('error', e => ours(e.error)); addEventListener('unhandledrejection', e => ours(e.reason));
 renderer.domElement.addEventListener('webglcontextlost', () => trouble(new Error('the graphics card stopped answering; reload the page')));
-let fence = null, sent = 0, late = 0, odd = 0, away = false, skip = false;
+let fences = [], brisk = false, sent = 0, late = 0, odd = 0, away = false, skip = false;
 /* Time spent in another tab or window says nothing about the graphics card. */
 for (const [t, n] of [[window, 'blur'], [window, 'focus'], [document, 'visibilitychange']]) t.addEventListener(n, () => { away = true; });
-/* One picture at a time: the next is not asked for until the card has finished the last, so work can never pile up. */
+/* While pictures are quick, one may be finished by the card while the next is being prepared; so both can use the whole time between two
+   refreshes of the screen. As soon as one takes long it is one at a time again, so work can never pile up. */
 function free(now) {
-  if (away) { away = false; sent = now; from = null; since = now; frames = 0; if (fence) skip = true; }
-  if (!fence) return true; const q = GL.clientWaitSync(fence, 0, 0), ms = now - sent; if (q === GL.TIMEOUT_EXPIRED) { if (ms > 8000) halt('no picture for 8 s'); return false; }
-  GL.deleteSync(fence); fence = null; if (skip) { skip = false; return true; } if (ms > 250 && !soft) { if (level > 0 && save.quality === 'auto') setLevel(level - 2); else if (++late > 12) halt(`pictures take ${Math.round(ms)} ms`); } else late = 0; return true;
+  if (away) { away = false; sent = now; from = null; since = now; frames = 0; if (fences.length) skip = true; }
+  let ms = 0, n = 0; while (fences.length) { const [f, t] = fences[0]; ms = now - t; if (GL.clientWaitSync(f, 0, 0) === GL.TIMEOUT_EXPIRED) { if (ms > 8000) halt('no picture for 8 s'); if (ms > 40) brisk = false; return brisk && fences.length < 2; } GL.deleteSync(f); fences.shift(); n++; brisk = ms < 30; }
+  if (!n) return true; if (skip) { skip = false; return true; } if (ms > 250 && !soft) { if (level > 0 && save.quality === 'auto') setLevel(level - 2); else if (++late > 12) halt(`pictures take ${Math.round(ms)} ms`); } else late = 0; return true;
 }
 /* The barrier breaking plays in a short breath of slow motion (G.slow). */
 function loop(now) {
-  if (BOOT.stopped) return; requestAnimationFrame(loop);
+  if (BOOT.stopped) return; requestAnimationFrame(loop); const gap = now - tick; tick = now; if (gap > 4 && gap < 40) { beat[beats++ % 40] = gap; if (beats % 40 === 0) { const g = [...beat].sort((a, b) => a - b)[14]; hz = G.hz = g < 9.6 ? 120 : g < 12.5 ? 90 : 60; } }
   try { if (!free(now)) return; if (G.state === 'menu' && ++odd % (document.hasFocus() ? 2 : 10)) return; // the hangar needs fewer pictures, fewer still when it is in the background
     const raw = (now - last) / 1000; last = now; if (G.state === 'pause') { since = now; frames = 0; return; }
-    tune(now); let step = clamp(raw, 0, 0.05); if (G.slow > 0) { G.slow -= step; step *= lerp(1, 0.3, smooth(0, 0.25, G.slow)); } G.update(step); G.render(); fence = GL.fenceSync(GL.SYNC_GPU_COMMANDS_COMPLETE, 0); sent = now; GL.flush(); } catch (e) { if (!BOOT.stopped) trouble(e); }
+    tune(now); let step = clamp(raw, 0, 0.05); if (G.slow > 0) { G.slow -= step; step *= lerp(1, 0.3, smooth(0, 0.25, G.slow)); } G.update(step); G.render(); fences.push([GL.fenceSync(GL.SYNC_GPU_COMMANDS_COMPLETE, 0), now]); sent = now; GL.flush(); } catch (e) { if (!BOOT.stopped) trouble(e); }
 }
 await warm();
 if (soft && !window.__manual) $('slow').hidden = false;

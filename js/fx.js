@@ -83,31 +83,36 @@ export class FX {
     const lathe = f => { const p = []; for (let i = 0; i <= 28; i++) { const s = i / 28, [r, z] = f(s); p.push(new THREE.Vector2(r, z)); } return new THREE.LatheGeometry(p, 48).rotateX(Math.PI / 2); };
     const own = (m, order) => { m.visible = false; m.frustumCulled = false; m.renderOrder = order; this.scene.add(m); return m; };
     const mk = (geo, frag) => own(new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: { uNoise: U.uNoise, uTime: U.uTime, uK: { value: 0 }, uM: { value: 0 }, uCol: { value: new THREE.Color() } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, vertexShader: vs, fragmentShader: head + frag })), 8);
-    /* The cloud. Its own space is in metres: z runs forward, the shock stands at z = 0, uR wide there and uL long. uO opens it into
-       a ring, uB says where the body is (so that cloud behind the suit is not drawn over it), uS is its age, which tears it apart. */
+    /* The cloud, as it looks on real jets: a thin, smooth bell of mist, clear in the middle, thickest at its rim and cut off by the
+       shock behind. Its own space is in metres: z runs forward, the shock stands at z = 0, uR wide there and uL long. uO opens it
+       into a ring, uB says where the body is (so that cloud behind the suit is not drawn over it), uS is its age, which thins it
+       out into threads that dry up. Mist close to the eye is left out, so that it never whites out the picture. */
     const steps = matchMedia('(pointer:coarse)').matches ? 10 : 16, box = new THREE.BoxGeometry(2, 2, 1).translate(0, 0, 0.5);
     const cloud = () => own(new THREE.Mesh(box, new THREE.ShaderMaterial({ uniforms: { uNoise: U.uNoise, uTime: U.uTime, uSunDir: U.uSunDir, uSunCol: U.uSunCol, uZenith: U.uZenith, uHorizon: U.uHorizon, uK: { value: 0 }, uR: { value: 1 }, uL: { value: 1 }, uO: { value: 0 }, uB: { value: 0 }, uS: { value: 0 }, uSeed: { value: 0 } }, transparent: true, depthWrite: false, depthTest: false, side: THREE.BackSide,
       vertexShader: 'varying vec3 vL,vC,vSun; uniform vec3 uSunDir; uniform float uR,uL; void main(){ vec3 h=vec3(uR*1.15,uR*1.15,uL); vL=position*h; vec3 d=cameraPosition-modelMatrix[3].xyz; mat3 R=mat3(modelMatrix); vC=d*R; vSun=uSunDir*R; gl_Position=projectionMatrix*modelViewMatrix*vec4(vL,1.); }',
       fragmentShader: N + `varying vec3 vL,vC,vSun; uniform vec3 uSunCol,uZenith,uHorizon; uniform float uTime,uK,uR,uL,uO,uB,uS,uSeed;
-        float den(vec3 p){ float s=p.z/uL, r=length(p.xy)+1e-4; if(s<0.||s>1.||r>uR*1.42*(.10+.90*pow(1.-s,1.9))||r<uO*.8*uR) return 0.; vec2 e=p.xy/r;
-          float n=fbm(p.xy*(1.5/uR)+e*(s*1.6-uS*.7)+uSeed), m=vnoise(e*(5.+r*2.2/uR)+vec2(p.z*1.7-uTime*19.,uSeed*7.)), w=vnoise(p.xy*5.+vec2(p.z*9.-uTime*31.,p.z*4.));
-          float R=uR*(.10+.90*pow(1.-s,1.9))*(.62+.8*n), q=r/R, body=smoothstep(1.,.62,q)*(.30+.95*smoothstep(.15,.85,q));
-          float ring=smoothstep(uO*.80,uO*.80+.16,r/uR), tear=smoothstep(uS*.95-.12,uS*.95+.42,n*.75+m*.45);
-          return body*ring*mix(1.,tear,step(.001,uS))*max(0.,.34+1.5*(n-.30)*(.35+m)+.5*(w-.5))*pow(1.-s,1.5)*3.; }
+        /* how wide the bell is at s (0 the shock, 1 the front), not quite round because the air is not the same everywhere */
+        float wide(float s,vec2 e){ return uR*(.10+.90*pow(max(1.-s,0.),.72))*(.93+.14*vnoise(e*1.7+vec2(uTime*2.3,uSeed*5.))); }
+        /* damp and dry patches of air going by, and a little more mist over the back than under the belly */
+        float damp(vec2 e){ return smoothstep(.12,.72,vnoise(e*1.25+vec2(uSeed*3.,-uTime*1.7))+.14*e.y); }
+        float shell(float q,float s){ return smoothstep(1.,.945,q)*(.07+.93*smoothstep(.40,.93,q))*smoothstep(0.,.05,s)*(.10+.90*pow(1.-s,1.3)); }
+        float den(vec3 p){ float s=p.z/uL, r=length(p.xy)+1e-4; if(s<0.||s>1.||r>uR*1.1||r<uO*.75*uR) return 0.; vec2 e=p.xy/r; float n=vnoise(e*5.+vec2(p.z*.5-uTime*5.,uSeed*7.)), m=vnoise(e*19.+vec2(uSeed*4.,p.z*.9-uTime*9.)), k=n*.72+m*.28, q=r/wide(s,e)*(1.035-.07*k); if(q>1.) return 0.;
+          float ring=smoothstep(uO*.75,uO*.75+.14,r/uR), tear=smoothstep(uS*1.05-.10,uS*1.05+.30,k+.1);
+          return shell(q,s)*ring*mix(1.,tear,step(.001,uS))*(.30+.85*damp(e))*(.38+2.0*k*k)*3.1; }
         /* the same cloud without its fine threads, for how much sun gets through */
-        float thick(vec3 p){ float s=p.z/uL, r=length(p.xy)+1e-4; if(s<0.||s>1.) return 0.; float n=fbm(p.xy*(1.5/uR)+p.xy/r*(s*1.6-uS*.7)+uSeed), R=uR*(.10+.90*pow(1.-s,1.9))*(.62+.8*n), q=r/R; return smoothstep(1.,.62,q)*smoothstep(uO*.80,uO*.80+.16,r/uR)*max(0.,.34+1.2*(n-.30))*pow(1.-s,1.5)*3.; }
+        float thick(vec3 p){ float s=p.z/uL, r=length(p.xy)+1e-4; if(s<0.||s>1.) return 0.; return shell(r/wide(s,p.xy/r),s)*smoothstep(uO*.75,uO*.75+.14,r/uR)*2.4; }
         void main(){ vec3 rd=normalize(vL-vC), ro=vC; vec3 iv=1./(rd+vec3(1e-6)); vec2 z=(vec2(0.,uL)-ro.z)*iv.z; float t0=max(min(z.x,z.y),.05), t1=max(z.x,z.y);
           float a=dot(rd.xy,rd.xy)+1e-6, b=dot(ro.xy,rd.xy), W=uR*1.12, c=dot(ro.xy,ro.xy)-W*W, h=b*b-a*c; if(h<=0.) discard; h=sqrt(h); t0=max(t0,(-b-h)/a); t1=min(t1,(-b+h)/a);
           { float g=b*b-a*(dot(ro.xy,ro.xy)-.045); if(g>0.){ float t=(-b-sqrt(g))/a, zz=ro.z+rd.z*t-uB; if(t>0.&&zz>-1.&&zz<.9) t1=min(t1,t); else { float zc=rd.z>0.?-1.:.9, k=(zc+uB-ro.z)*iv.z; vec2 f=ro.xy+rd.xy*k; if(k>0.&&dot(f,f)<.045) t1=min(t1,k); } } }
           if(t1<=t0) discard; float dt=(t1-t0)/${steps}., o=fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584)))), T=1.; vec3 C=vec3(0.), amb=mix(uHorizon,uZenith,.35)*.95+.03; float cs=dot(rd,vSun), ph=.55+.75*pow(max(cs,0.),5.)+.2*cs*cs;
-          for(int i=0;i<${steps};i++){ vec3 p=ro+rd*(t0+(float(i)+o)*dt); float d=den(p)*uK; if(d<.004) continue; float L=thick(p+vSun*.22*uR)*uK*uR; vec3 lit=uSunCol*ph*(.10+.90*exp(-L*1.5))*1.6+amb*(.45+.4*exp(-L*.6)); float x=1.-exp(-d*dt*1.6); C+=T*x*lit; T*=1.-x; if(T<.03) break; }
+          for(int i=0;i<${steps};i++){ vec3 p=ro+rd*(t0+(float(i)+o)*dt); float d=den(p)*uK*smoothstep(1.2,4.5,length(p-ro)); if(d<.004) continue; float L=thick(p+vSun*.22*uR)*uK*uR; float side=.62+.38*dot(normalize(vec3(p.xy/(length(p.xy)+1e-4),.45)),vSun); vec3 lit=uSunCol*ph*side*(.12+.88*exp(-L*1.3))*1.25+amb*(.45+.4*exp(-L*.6)); float x=1.-exp(-d*dt*1.6); C+=T*x*lit; T*=1.-x; if(T<.03) break; }
           float A=1.-T; if(A<.004) discard; gl_FragColor=vec4(C/A,A*.96); }` })), 8);
     this.sound = { bell: cloud(), cap: cloud(),
       cone: mk(lathe(s => [s, -s]), 'void main(){ float s=vU.y, a=atan(vL.y,vL.x); float n=fbm(vec2(cos(a),sin(a))*1.4+vec2(0.,s*5.-uTime*6.)), e=pow(rim(),5.); float k=smoothstep(0.,.03,s)*pow(1.-s,2.2)*(.012+e*.8)*(.15+1.2*n); gl_FragColor=vec4(uCol*k*uK,1.); }'),
       bow: mk(lathe(s => [1.15 * Math.sqrt(s) + 0.5 * s, 1.75 - 6.5 * s * s]), 'void main(){ float s=vU.y, a=atan(vL.y,vL.x); float n=fbm(vec2(cos(a)*2.,sin(a)*2.)+vec2(-uTime*3.,s*7.-uTime*11.)); float k=pow(1.-s,1.6)*(.22+1.25*pow(rim(),2.2))*(.35+1.1*n); vec3 hot=mix(vec3(1.5,.42,.1),vec3(1.5,1.15,.95),smoothstep(.45,.0,s)*uM); gl_FragColor=vec4(hot*k*uK*2.2,1.); }'),
-    }; this.sound.t = 1; this.sound.power = 1; this.sound.at = V(); this.lens = { on: false, p: V(), r: 0, k: 0, crack: 0 };
+    }; this.sound.t = 1; this.sound.power = 1; this.sound.at = V(); this.lens = { on: false, p: V(), r: 0, k: 0 };
   }
-  /* The moment itself; power 1 for the barrier, a little more at Mach 10. */
+  /* The moment itself; power 1 for the barrier, a little more at Mach 10; below 0.9 only the air shivers, without a cloud. */
   crack(power = 1) { if (!this.sound) this.makeAir(); this.sound.t = 0; this.sound.power = power; this.sound.bell.material.uniforms.uSeed.value = Math.random() * 9; }
   soundwave(dt, p, dir, mach, near, col) {
     if (!this.sound) this.makeAir(); const S = this.sound, look = (m, z = 0) => { m.position.copy(p).addScaledVector(dir, z); m.up.set(0, 1, 0); m.lookAt(T0.copy(m.position).add(dir)); }, put = (m, k, x, y, z, M = 0) => { m.visible = k > 0.01; if (!m.visible) return; look(m); m.scale.set(x, y, z); m.material.uniforms.uK.value = k; m.material.uniforms.uM.value = M; };
@@ -115,12 +120,12 @@ export class FX {
     if (S.t < 1) S.t = Math.min(1, S.t + dt / 0.8); const t = S.t, live = t < 1, T = U.uTime.value;
     // before: it comes in flashes, then stands, grows and slides back along the body as he nears the barrier
     const g = smooth(0.76, 1, mach), shy = smooth(0.35 * (1 - g), 0.35 * (1 - g) + 0.3, 0.5 + 0.3 * Math.sin(T * 23) + 0.25 * Math.sin(T * 37.7 + 1)), pre = live || mach > 1.02 ? 0 : smooth(0.74, 0.9, mach) * lerp2(shy, 1, g);
-    if (live) { // after: the cloud opens into a ring and is left behind, round the camera and past it
-      const e = 1 - (1 - t) ** 2.6; cloud(S.bell, (1 - smooth(0.35, 0.95, t)) * (1.1 - 0.75 * t) * near, -0.55 - 13 * t ** 1.6, 2.5 + 7.5 * e * S.power, 1.7 + 2.2 * t, Math.min(0.86, 1.5 * t), t); cloud(S.cap, 0, 0, 1, 1);
-    } else { cloud(S.bell, pre * near, 0.35 - 0.9 * g, 0.75 + 1.55 * g, 0.9 + 0.8 * g); cloud(S.cap, smooth(0.86, 0.96, mach) * pre * near * 0.9, 0.62 - 0.12 * g, 0.36 + 0.2 * g, 0.42); }
+    if (live) { // after: the shock lets go, the bell opens into a thin ring, slides back over the legs and dries up in threads
+      const e = 1 - (1 - t) ** 3; cloud(S.bell, S.power < 0.9 ? 0 : (1 - smooth(0.12, 0.62, t)) * near, -0.65 - 9 * t ** 1.35, 1.9 + 4.6 * e * S.power, 1.35 - 0.5 * e, Math.min(0.88, 2.6 * t), t * 1.15); cloud(S.cap, 0, 0, 1, 1);
+    } else { cloud(S.bell, pre * near, 0.2 - 0.85 * g, 0.7 + 1.2 * g, 0.65 + 0.65 * g); cloud(S.cap, smooth(0.86, 0.96, mach) * pre * near * 0.7, 0.6 - 0.1 * g, 0.34 + 0.16 * g, 0.34); }
     const L = 26, w = L * Math.min(0.9, 1 / Math.sqrt(Math.max(0.25, mach * mach - 1))); S.cone.material.uniforms.uCol.value.set('#dcebf5'); put(S.cone, smooth(1.02, 1.2, mach) * (0.5 - 0.3 * smooth(2, 6, mach)) * near, w, w, L);
     const h = smooth(3.2, 9.8, mach); put(S.bow, h * near, 1, 1, 1 + 0.6 * h, h);
-    const l = this.lens; l.on = live || pre > 0.02; l.p.copy(p).addScaledVector(dir, live ? -1.5 * t : 0.1); l.r = live ? 0.03 + 1.25 * (1 - (1 - t) ** 1.9) : 0.09 + 0.05 * g; l.k = live ? (1 - t) ** 1.5 * S.power * (near < 1 ? 0.7 : 1) : pre * 0.1; l.crack = live ? (1 - smooth(0.05, 0.42, t)) * S.power : 0;
+    const l = this.lens; l.on = live || pre > 0.02; l.p.copy(p).addScaledVector(dir, live ? -1.5 * t : 0.1); l.r = live ? 0.03 + 1.25 * (1 - (1 - t) ** 1.9) : 0.09 + 0.05 * g; l.k = live ? (1 - t) ** 1.7 * S.power * (near < 1 ? 0.7 : 1) : pre * 0.06;
     void col;
   }
   /* k 0..1 how much of the light tunnel shows, v the speed */

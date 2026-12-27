@@ -12,27 +12,35 @@ const done = {}, jobs = {}, small = matchMedia('(pointer:coarse)').matches;
 export const model = id => done[id];
 
 const bytes = (s, T) => { const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < a.length; i++) a[i] = b.charCodeAt(i); return new T(a.buffer); };
+/* The shapes come deflated, with bytes of equal weight kept together and each number stored as the step from the one before (shrink.mjs). */
+async function unpack(shape) {
+  if (!shape.packed || shape.raw) return; const z = bytes(shape.data, Uint8Array); shape.raw = new Uint8Array(await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()); shape.data = null; let at = 0;
+  for (const set of [shape.near, shape.far]) for (const r of Object.values(set)) { r.at = at; at += r.n * (r.uv ? 14 : 10) + r.m * 3; }
+}
+function steps(raw, at, n, stride) { const o = new Uint16Array(n * stride); for (let c = 0; c < stride; c++) { let last = 0; const a = at + c * n * 2, b = a + n; for (let i = 0; i < n; i++) { const d = raw[a + i] | raw[b + i] << 8; last = last + (d >> 1 ^ -(d & 1)) & 65535; o[i * stride + c] = last; } } return o; }
 /* One piece, measured from its joint. */
-function piece(r) {
-  const p = bytes(r.p, Uint16Array), k = bytes(r.k, Int16Array), P = new Float32Array(r.n * 3), N = new Float32Array(r.n * 3), g = new THREE.BufferGeometry();
-  for (let i = 0; i < r.n; i++) {
-    for (let c = 0; c < 3; c++) P[i * 3 + c] = r.lo[c] + p[i * 3 + c] / 65535 * (r.hi[c] - r.lo[c]);
-    let x = k[i * 2] / 32767, y = k[i * 2 + 1] / 32767; const z = 1 - Math.abs(x) - Math.abs(y); if (z < 0) [x, y] = [(1 - Math.abs(y)) * (x < 0 ? -1 : 1), (1 - Math.abs(x)) * (y < 0 ? -1 : 1)]; const l = Math.hypot(x, y, z) || 1; N[i * 3] = x / l; N[i * 3 + 1] = y / l; N[i * 3 + 2] = z / l;
+function piece(r, raw) {
+  const { n, m } = r, p = steps(raw, r.at, n, 3), k = steps(raw, r.at + n * 6, n, 2), P = new Float32Array(n * 3), N = new Float32Array(n * 3), g = new THREE.BufferGeometry();
+  for (let i = 0; i < n; i++) {
+    for (let c = 0; c < 3; c++) P[i * 3 + c] = r.lo[c] + p[i * 3 + c] / 16383 * (r.hi[c] - r.lo[c]);
+    let x = k[i * 2] / 4095 - 1, y = k[i * 2 + 1] / 4095 - 1; const z = 1 - Math.abs(x) - Math.abs(y); if (z < 0) [x, y] = [(1 - Math.abs(y)) * (x < 0 ? -1 : 1), (1 - Math.abs(x)) * (y < 0 ? -1 : 1)]; const l = Math.hypot(x, y, z) || 1; N[i * 3] = x / l; N[i * 3 + 1] = y / l; N[i * 3 + 2] = z / l;
   }
-  g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); if (r.t) g.setAttribute('uv', new THREE.BufferAttribute(Float32Array.from(bytes(r.t, Uint16Array), v => v / 65535), 2));
-  g.setIndex(new THREE.BufferAttribute(bytes(r.i, r.n > 65535 ? Uint32Array : Uint16Array), 1)); g.computeBoundingSphere(); return g;
+  g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); if (r.uv) g.setAttribute('uv', new THREE.BufferAttribute(Float32Array.from(steps(raw, r.at + n * 10, n, 2), v => v / 16383), 2));
+  const I = new (n > 65535 ? Uint32Array : Uint16Array)(m), q = r.at + n * (r.uv ? 14 : 10); for (let i = 0, top = 0; i < m; i++) { const d = raw[q + i] | raw[q + m + i] << 8 | raw[q + 2 * m + i] << 16; I[i] = top - d; if (!d) top++; }
+  g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeBoundingSphere(); return g;
 }
 const rest = () => new Promise(r => setTimeout(r));
-async function pieces(set) { const out = {}; let n = 0; for (const [key, r] of Object.entries(set)) { out[key] = piece(r); if (++n % 6 === 0) await rest(); } return out; }
-/* Phones get the pictures at half size: three for each suit would fill their memory. */
-const picture = url => new THREE.ImageLoader().loadAsync(url).then(img => { if (small) { const c = document.createElement('canvas'); c.width = img.width >> 1; c.height = img.height >> 1; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height); img = c; } const t = new THREE.Texture(img); t.flipY = false; t.anisotropy = 8; t.needsUpdate = true; return t; });
+async function pieces(set, raw) { const out = {}; let n = 0; for (const [key, r] of Object.entries(set)) { out[key] = piece(r, raw); if (++n % 6 === 0) await rest(); } return out; }
+/* Phones get the pictures at half size (mask.s.webp and so on): three for each suit would fill their memory, and it is less to download. */
+const picture = url => new THREE.ImageLoader().loadAsync(small ? url.replace('.webp', '.s.webp') : url).then(img => { const t = new THREE.Texture(img); t.flipY = false; t.anisotropy = 8; t.needsUpdate = true; return t; });
 /* Fetches a suit once and keeps it. */
 export function loadModel(id) {
   return jobs[id] ||= (async () => {
     const at = `suits/${id}`, [shape, mask, normal, wear] = await Promise.all([import(`../${at}/shape.js`).then(m => m.default), picture(`${at}/mask.webp`), picture(`${at}/normal.webp`), picture(`${at}/wear.webp`).catch(() => null)]);
     // a point is given for the R side, or for a pair at once; the L side is its mirror
     const points = { ...shape.points }; for (const n of ['palm', 'ball', 'heel', 'screen']) { const p = points[n + 'R'] || points[n]; if (!p) continue; points[n + 'R'] = p; points[n + 'L'] ||= { ...p, at: [-p.at[0], p.at[1], p.at[2]] }; }
-    done[id] = { near: await pieces(shape.near), far: await pieces(shape.far), mask, normal, wear, rig: { ...BASE, ...shape.rig }, points };
+    await unpack(shape); const near = await pieces(shape.near, shape.raw), far = await pieces(shape.far, shape.raw); shape.raw = null;
+    done[id] = { near, far, mask, normal, wear, rig: { ...BASE, ...shape.rig }, points };
   })().catch(e => { delete jobs[id]; throw e; });
 }
 

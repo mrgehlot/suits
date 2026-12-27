@@ -14,6 +14,7 @@ import { Pilot, STREET } from './station.js';
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), HALF = V(0.5, 0.5, 0.5), LAMPS = 3;
 const css = `#room{position:fixed;left:50%;bottom:34px;transform:translateX(-50%);width:min(560px,calc(100vw - 28px));z-index:3;pointer-events:none;font-weight:600;text-shadow:0 1px 5px rgba(0,0,0,.65)}
 #room .tip{display:none;margin:0 auto;width:max-content;max-width:100%;background:rgba(14,38,43,.86);padding:9px 16px;border-radius:4px;font-size:18px;pointer-events:auto;min-height:0}#room.tipon .tip{display:block}
+body:not(.indoors,.touch,.keys) #room:not(.cardon){left:auto;right:18px;bottom:18px;transform:none;width:auto}body:not(.indoors,.touch,.keys) #room .tip{font-size:15px;padding:7px 12px}
 #room .card{display:none;background:rgba(12,32,37,.94);border-radius:6px;padding:16px 18px;pointer-events:auto;text-shadow:none;font-weight:500}#room.cardon .card{display:grid;gap:10px}#room.cardon .tip{display:none}
 #room h3{margin:0;font:700 26px/1 "Saira Extra Condensed",Saira,sans-serif;color:#9ff0df}#room p{font-size:17px;min-height:25px}#room .list{display:grid;gap:4px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
 #room .list button{display:flex;gap:10px;align-items:center;text-align:left;min-height:40px;padding:4px 10px;line-height:1.2;font-size:15px}#room .list small{display:block;color:var(--dim);font-size:13px}#room .list button[aria-current=true]{box-shadow:inset 0 0 0 2px #9ff0df}#room .list kbd{margin:0;box-shadow:none;height:26px;min-width:26px}
@@ -150,7 +151,7 @@ export class Interior {
     if (this.jobs.length) { if (!this.wait) { const j = this.jobs.shift(); const p = j(); if (p?.then) { this.wait = true; p.then(() => { this.wait = false; }, e => { this.wait = false; console.error(e); this.jobs = []; this.leave('door'); this.note('The lab could not be opened. The rest of the game still works.', 5); }); } } return; }
     if (this.busy || !this.on) return; const r = this.renderer, cam = this.camera, lv = this.level(); cam.updateMatrixWorld(); this.mats.air.uniforms.uSize.value = r.domElement.height * 0.012;
     const want = lv >= 2 && this.floor.flat !== false; if (want) { if (++this.age > 1 || lv >= 4) { this.age = 0; this.mirror(cam); } R.uFlatK.value = 1; } else R.uFlatK.value = 0;
-    r.setRenderTarget(this.post.scene); r.render(this.space, cam); R.uShadow.value = this.top.shadow.map?.depthTexture || this.noShadow.depthTexture; R.uShadowM.value.copy(this.top.shadow.matrix); this.post.render(cam, this.tmp.set(0.5, 0.5, 0));
+    this.post.begin(cam); r.setRenderTarget(this.post.scene); r.render(this.space, cam); R.uShadow.value = this.top.shadow.map?.depthTexture || this.noShadow.depthTexture; R.uShadowM.value.copy(this.top.shadow.matrix); this.post.render(cam, this.tmp.set(0.5, 0.5, 0));
   }
   mirror(camera) {
     const r = this.renderer, cam = this.mir, e = camera.matrixWorld.elements, y = this.floor.y, w = Math.max(2, r.domElement.width * 0.42 | 0), h = Math.max(2, r.domElement.height * 0.42 | 0); if (this.flat.width !== w || this.flat.height !== h) this.flat.setSize(w, h);

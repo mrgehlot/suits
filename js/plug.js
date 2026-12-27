@@ -7,6 +7,7 @@
      stop()      its mode ends: back to the menu, restart, or another mode. Hide what start() showed
      update(dt)  every frame of its mode, outdoors, after flight and combat
      always(dt)  every frame of play in every mode, outdoors
+     frame(dt)   every frame of the game, indoors too, after the camera is placed
      hud(h)      in its mode, h = { c, mark(p, label, colour, size), words(text, x, y), line, ink, hot, glow, vw, vh, touch }
      over(h)     as hud, in every mode
      goal()      the line at the top while its mode runs
@@ -18,8 +19,9 @@
      lab(X)      build something in the lab, with the same tools as lab(X) in roomlife.js
      actors()    objects that move, which must not be baked into the reflections
      on          { kill(d), points(n, text), gate(i, seconds), end(mode, result), wear(id) }                                       */
-const PARTS = ['./upgrades.js', './calls.js', './boss.js', './battle.js', './race.js']; // upgrades first; race.js last, because its tune() takes upgrades off for the race
+const PARTS = ['./upgrades.js', './calls.js', './boss.js', './battle.js', './helmet.js', './weather.js', './race.js']; // upgrades first; race.js last, because its tune() takes upgrades off for the race
 
+import { NY, NY_PARTS } from './place.js';
 export const parts = [];
 let mode = null;
 const each = (f, ...a) => { for (const p of parts) p[f]?.(...a); };
@@ -27,14 +29,16 @@ const first = (f, ...a) => { for (const p of parts) { const r = p[f]?.(...a); if
 
 export const plug = {
   get mode() { return mode; },
+  part: id => parts.find(p => p.id === id),
   async load(kit, MODES) {
-    for (const f of [...PARTS, ...(window.__parts || [])]) {
+    for (const f of [...(NY ? PARTS.filter(p => NY_PARTS.includes(p)) : PARTS), ...(window.__parts || [])]) {
       try { const p = (await import(f)).default(kit); parts.push(p); if (p.mode) MODES[p.id] = p.mode; } catch (e) { kit.trouble(e); } // the rest of the game goes on without it
     }
   },
   begin(id) { this.end(); mode = parts.find(p => p.mode && p.id === id) || null; mode?.start?.(); },
   end() { const m = mode; mode = null; m?.stop?.(); },
   update(dt) { mode?.update?.(dt); each('always', dt); },
+  frame(dt) { each('frame', dt); },
   hud(h) { mode?.hud?.(h); each('over', h); },
   dots() { return parts.length ? parts.flatMap(p => p.dots?.() || []) : []; },
   key: e => first('key', e),

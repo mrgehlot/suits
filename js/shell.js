@@ -14,12 +14,12 @@ const LINING = haze(new THREE.MeshStandardMaterial({ color: '#4a5256', roughness
 /* Cuts a surface along a plane. Triangles that cross it are divided, so the edge of a door is clean.
    A soup is a flat list of corners with every attribute side by side; the first three numbers are the position. */
 const LOT = 1500; // triangles between two rests
-function* soup(geo) {
+export function* soup(geo) {
   const names = ['position', ...Object.keys(geo.attributes).filter(n => n !== 'position')], at = names.map(n => geo.attributes[n]), size = at.map(a => a.itemSize), step = size.reduce((a, b) => a + b), I = geo.index?.array, n = I ? I.length : at[0].count, d = new Float32Array(n * step); let base = 0;
   for (const a of at) { const A = a.array, w = a.itemSize, k = a.normalized ? 1 / ({ Int8Array: 127, Uint8Array: 255, Int16Array: 32767, Uint16Array: 65535 }[A.constructor.name] || 1) : 1; for (let i = 0; i < n; i++) { const v = (I ? I[i] : i) * w, o = i * step + base; for (let c = 0; c < w; c++) d[o + c] = A[v + c] * k; if (i % (LOT * 6) === 0) yield; } base += w; }
   return { names, size, step, d };
 }
-function* split(s, P) {
+export function* split(s, P) {
   const { step, d } = s, tri = step * 3, n = d.length / tri, side = new Uint8Array(n); let na = 0, nb = 0; const at = i => P.x * d[i] + P.y * d[i + 1] + P.z * d[i + 2] + P.w;
   for (let t = 0; t < n; t++) { let up = 0; for (let e = 0; e < 3; e++) if (at(t * tri + e * step) >= 0) up++; side[t] = up; na += [0, 1, 2, 1][up]; nb += [1, 2, 1, 0][up]; if (t % (LOT * 4) === 0) yield; }
   const A = { d: new Float32Array(na * tri), o: 0 }, B = { d: new Float32Array(nb * tri), o: 0 }, put = (T, i) => { for (let c = 0; c < step; c++) T.d[T.o++] = d[i + c]; }, mix = (T, i, j, k) => { for (let c = 0; c < step; c++) T.d[T.o++] = d[i + c] + (d[j + c] - d[i + c]) * k; }, h = [0, 0, 0];
@@ -30,7 +30,7 @@ function* split(s, P) {
   }
   return [A, B].map(T => ({ ...s, d: T.d }));
 }
-function solid(s) { const g = new THREE.BufferGeometry(), b = new THREE.InterleavedBuffer(s.d, s.step); let o = 0; s.names.forEach((n, i) => { g.setAttribute(n, new THREE.InterleavedBufferAttribute(b, s.size[i], o)); o += s.size[i]; }); g.computeBoundingSphere(); return g; }
+export function solid(s) { const g = new THREE.BufferGeometry(), b = new THREE.InterleavedBuffer(s.d, s.step); let o = 0; s.names.forEach((n, i) => { g.setAttribute(n, new THREE.InterleavedBufferAttribute(b, s.size[i], o)); o += s.size[i]; }); g.computeBoundingSphere(); return g; }
 
 export class Shell {
   constructor(P) { this.P = P; this.I = P.I; this.state = null; this.root = new THREE.Group(); this.at = V(); this.cam = 0; }
@@ -82,7 +82,7 @@ export class Shell {
     else { const h = group(j + 'back', side * wide[part], 0, z0, (g, k) => { g.rotation.set(0, -side * TURN * 0.95 * k, 0); g.position.copy(g.userData.home); g.position.x += side * 0.025 * k; }); h.userData.when = when; add(back, h, off(h)); }
   }
   /* k: 0 shut, 1 open. The spine opens first and the limbs follow; shutting runs from the boots up, the helmet last. */
-  doorsAt(T, closing) { let all = true; const on = T > 0 || closing; if (on !== this.apart) { this.apart = on; for (const m of this.shut || []) m.visible = !on; for (const h of this.doors) h.visible = on; } for (const h of this.doors) { const w = h.userData.when; if (w === undefined) continue; const k = closing ? 1 - smooth(w * 0.85, w * 0.85 + 0.42, T) : smooth((0.9 - w) * 0.55, (0.9 - w) * 0.55 + 0.7, T), old = h.userData.k ?? 0; h.userData.set(h, k); h.userData.k = k; if (closing && T < 9 && k === 0 && old > 0) { this.I.sfx.plate(); } if (k > 0) all = false; } return all; }
+  doorsAt(T, closing) { let all = true; const on = !!(T > 0 || closing); if (on !== this.apart) { this.apart = on; for (const m of this.shut || []) m.visible = !on; for (const h of this.doors) h.visible = on; } for (const h of this.doors) { const w = h.userData.when; if (w === undefined) continue; const k = closing ? 1 - smooth(w * 0.85, w * 0.85 + 0.42, T) : smooth((0.9 - w) * 0.55, (0.9 - w) * 0.55 + 0.7, T), old = h.userData.k ?? 0; h.userData.set(h, k); h.userData.k = k; if (closing && T < 9 && k === 0 && old > 0) { this.I.sfx.plate(); } if (k > 0) all = false; } return all; }
 
   /* ---------- every frame ---------- */
   tick(dt) {

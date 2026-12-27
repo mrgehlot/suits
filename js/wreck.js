@@ -12,23 +12,25 @@ export const CONCRETE = ['#8d8a83', '#77756f', '#a09a8e', '#5f5e5b', '#8a7f72'];
 export class Wreck {
   constructor(scene, city, sky, fx) {
     this.city = city; this.sky = sky; this.fx = fx; this.falling = []; this.hurtList = new Set(); this.fires = []; this.piles = []; this.count = 0; this.dirty = 0;
-    for (const b of city.blds) { b.max = b.hp = 220 + b.h * 9; b.state = 0; b.shown = 0; for (const q of [...b.parts, b.spare].filter(Boolean)) { q.m = new THREE.Matrix4().fromArray(q.s.mt.array, q.s.k * 16); if (q.box) q.y0 = q.box.y0, q.y1 = q.box.y1; } }
+    for (const b of city.blds) { b.max = b.hp = 220 + b.h * 9; b.state = 0; b.shown = 0; }
     // broken slabs and blocks for the heaps
     const g = new THREE.BoxGeometry(1, 1, 1, 2, 1, 2).toNonIndexed(), p = g.attributes.position, r = rng(5), at = new Map(); for (let i = 0; i < p.count; i++) { const k = [p.getX(i), p.getY(i), p.getZ(i)].join(); if (!at.has(k)) at.set(k, [r() - 0.5, r() - 0.5, r() - 0.5]); const j = at.get(k); p.setXYZ(i, p.getX(i) + j[0] * 0.34, p.getY(i) + j[1] * 0.3, p.getZ(i) + j[2] * 0.34); } g.computeVertexNormals();
     this.N = 3000; this.ri = 0; this.rub = new THREE.InstancedMesh(g, haze(new THREE.MeshStandardMaterial({ roughness: 0.95 }), 'rubble', sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n{ float n=fbm(vHazeW.xz*1.3+vHazeW.y*1.7); diffuseColor.rgb*=.55+.8*n; }'); }), this.N);
     this.rub.setColorAt(0, new THREE.Color()); this.rub.count = 0; this.rub.frustumCulled = false; this.rub.receiveShadow = true; this.rub.layers.enable(STATIC); this.rub.layers.enable(MIRROR); scene.add(this.rub);
   }
+  /* Where each piece belongs, noted when a building is first hit. Its small pieces come and go with the player (sight.js), so this looks again before a fall. */
+  note(b) { for (const q of b.spare ? [...b.parts, b.spare] : b.parts) if (!q.m) { q.m = new THREE.Matrix4().fromArray(q.s.mt.array, q.s.k * 16); if (q.box) q.y0 = q.box.y0, q.y1 = q.box.y1; } }
   put(q, m) { m.toArray(q.s.mt.array, q.s.k * 16); q.s.mt.needsUpdate = true; }
   show(b, d) { b.shown = d; for (const q of b.spare ? [...b.parts, b.spare] : b.parts) { q.s.at.array[q.s.k * 4 + 3] = d; q.s.at.needsUpdate = true; } }
 
   /* dmg at `point`, coming from direction `dir`, which decides the way a tower falls */
   hurt(b, dmg, point, dir) {
-    if (!b || b.state) return false; b.hp -= dmg; this.hurtList.add(b); const d = clamp(1 - b.hp / b.max) * 0.72 + 0.05; if (d - b.shown > 0.025) this.show(b, d);
+    if (!b || b.state) return false; this.note(b); b.hp -= dmg; this.hurtList.add(b); const d = clamp(1 - b.hp / b.max) * 0.72 + 0.05; if (d - b.shown > 0.025) this.show(b, d);
     if (b.hp < b.max * 0.55 && !b.burn) { b.burn = true; this.fires.push({ b, p: point.clone(), t: 0 }); if (this.fires.length > 9) this.fires.shift(); }
     if (b.hp <= 0) this.fall(b, point, dir); return true;
   }
   fall(b, point, dir) {
-    const d = V(dir.x, 0, dir.z); if (d.lengthSq() < 0.01) d.set(R(), 0, R()); d.normalize(); b.state = 1; this.show(b, 0.9); b.d = d; b.ax = V().crossVectors(UP, d).normalize(); b.t = b.sink = b.vs = 0; b.stub = Math.min(2.6, b.h * 0.2); this.falling.push(b); this.hurtList.add(b); this.count++; this.fires = this.fires.filter(f => f.b !== b);
+    const d = V(dir.x, 0, dir.z); if (d.lengthSq() < 0.01) d.set(R(), 0, R()); d.normalize(); this.note(b); b.state = 1; this.city.sight.stale = true; this.show(b, 0.9); b.d = d; b.ax = V().crossVectors(UP, d).normalize(); b.t = b.sink = b.vs = 0; b.stub = Math.min(2.6, b.h * 0.2); this.falling.push(b); this.hurtList.add(b); this.count++; this.fires = this.fires.filter(f => f.b !== b);
     b.upper = null; const cut0 = point.y; b.wait = 0.25;
     if (b.spare && cut0 > b.h * 0.22 && cut0 < b.h * 0.86) { // a tall one breaks where it was hit
       const main = b.parts.filter(q => q.st !== 4 && q.st !== 5).find(q => q.y < cut0 - 4 && q.y + q.sy > cut0 + 6);
@@ -51,7 +53,7 @@ export class Wreck {
     for (let i = this.falling.length; i--;) if (this.step(this.falling[i], dt)) this.falling.splice(i, 1);
     if (this.dirty > 0 && (this.dirty -= dt) <= 0) this.shadows();
   }
-  shadows() { this.sky.renew(); }
+  shadows() { this.sky.renew(); this.city.skyline?.draw(); }
 
   step(b, dt) {
     const fx = this.fx, near = 60 + b.h, dist = Math.hypot(b.x - this.cam.x, b.z - this.cam.z), was = b.t; b.t += dt; if (dist < 900) fx.shake = Math.max(fx.shake, 0.75 * clamp(1 - (dist - near) / 420));
@@ -89,7 +91,7 @@ export class Wreck {
   }
   /* put every building back */
   restore() {
-    if (!this.hurtList.size && !this.piles.length) return; for (const b of this.hurtList) { b.hp = b.max; b.state = 0; b.burn = false; b.upper = null; this.show(b, 0); for (const q of b.spare ? [...b.parts, b.spare] : b.parts) { q.cut = null; this.put(q, q.m); if (q.box) { q.box.y0 = q.y0; q.box.y1 = q.y1; } } }
+    if (!this.hurtList.size && !this.piles.length) return; for (const b of this.hurtList) { b.hp = b.max; b.state = 0; b.burn = false; this.note(b); b.upper = null; this.show(b, 0); for (const q of b.spare ? [...b.parts, b.spare] : b.parts) { q.cut = null; this.put(q, q.m); if (q.box) { q.box.y0 = q.y0; q.box.y1 = q.y1; } } this.city.sight.renew(b); }
     for (const p of this.piles) p.y0 = p.y1 = GONE; this.hurtList.clear(); this.falling = []; this.fires = []; this.piles = []; this.rub.count = 0; this.ri = 0; this.count = 0; this.fx.wipe(); this.shadows();
   }
 }

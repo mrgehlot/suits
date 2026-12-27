@@ -6,8 +6,8 @@ const toBuf = ch => { const b = new AudioBuffer({ length: ch[0].length, numberOf
 let halls;
 /* The recordings in snd/ (made with ElevenLabs), with how many takes each has. A file that cannot be loaded is replaced
    by the sound of the same name built in sounds.js, if there is one, and otherwise stays silent. */
-const FILES = { gear: 1, spark: 3, catch: 1, ignite: 1, cut: 1, slam: 1, settle: 1, land: 2, step: 4, boost: 1, blast: 3, enemy: 1, missile: 1, boom: 2, hit: 2, plate: 3, collapse: 1, rubble: 2, glass: 2, crash: 1, scream: 3, panic: 1, street: 1, siren: 1, beam_charge: 1, beam_end: 1, twin_charge: 1, twin: 1, sonic: 1, chime: 1, latch: 1, click: 1, rumble: 1, roar: 1, air: 1, city: 1, beam: 1 };
-const LOOPS = { rumble: 2.3, roar: 2.2, air: 1.3, city: 1.6, beam: 2, panic: 1.6, street: 1.6, siren: 1.4, twin: 2 }; // loudness that brings each loop level with the rest
+const FILES = { gear: 1, spark: 3, catch: 1, ignite: 1, cut: 1, slam: 1, settle: 1, land: 2, step: 4, boost: 1, blast: 3, enemy: 1, missile: 1, boom: 2, hit: 2, plate: 3, collapse: 1, rubble: 2, glass: 2, crash: 1, scream: 3, panic: 1, street: 1, siren: 1, beam_charge: 1, beam_end: 1, twin_charge: 1, twin: 1, sonic: 1, thunder: 3, rain: 1, chime: 1, latch: 1, click: 1, rumble: 1, roar: 1, air: 1, city: 1, beam: 1 };
+const LOOPS = { rumble: 2.3, roar: 2.2, air: 1.3, city: 1.6, beam: 2, panic: 1.6, street: 1.6, siren: 1.4, twin: 2, rain: 1.5 }; // loudness that brings each loop level with the rest
 const HIT = { blast: 1.5, boom: 1.4, boost: 1.4, catch: 1.5, enemy: 1.8, hit: 1.7, ignite: 1.35, missile: 1.8, slam: 1.35, step: 1.4, settle: 1.6 };
 /* All recordings are in one file, sounds.dat: the length of the list, the list (name: [start, length]), then the sounds. */
 let pack; const recording = async f => { const d = await (pack ||= fetch(new URL('../sounds.dat', import.meta.url)).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })), n = new DataView(d).getUint32(0, true), at = JSON.parse(new TextDecoder().decode(new Uint8Array(d, 4, n)))[f]; if (!at) throw new Error('missing'); return d.slice(4 + n + at[0], 4 + n + at[0] + at[1]); };
@@ -36,7 +36,7 @@ function build() {
   out = gain(vol, comp); engine = gain(1, out); fxBus = gain(1, out); send = ac.createGain();
   // two places: the hangar deck close by, and the open city whose towers answer late
   [deckG, cityG] = halls.map((b, i) => { const c = ac.createConvolver(); c.normalize = false; c.buffer = fit(b, ac.sampleRate); send.connect(c); const g = gain(i ? 0 : 0.5, out); c.connect(g); return g; });
-  for (const [k, f] of [['rumble', 500], ['roar', 1100], ['air', 500], ['city', 1200], ['beam', 4000], ['street', 5000], ['panic', 5000], ['siren', 2500], ['twin', 4000]]) { if (!bank[k]?.length) continue; const s = ac.createBufferSource(), F = ac.createBiquadFilter(), g = gain(0, k === 'beam' || k === 'twin' ? fxBus : engine); s.buffer = bank[k][0]; s.loop = true; const rec = !made.includes(k); if (rec) { s.loopStart = 0.25; s.loopEnd = 8.25; } F.type = 'lowpass'; F.frequency.value = f; F.Q.value = 0.3; s.connect(F).connect(g); s.start(0, 0.25 + Math.random() * 2.5); L[k] = { k: rec ? LOOPS[k] : 1, g: g.gain, f: F.frequency, r: s.playbackRate }; }
+  for (const [k, f] of [['rumble', 500], ['roar', 1100], ['air', 500], ['city', 1200], ['beam', 4000], ['street', 5000], ['panic', 5000], ['siren', 2500], ['rain', 7000], ['twin', 4000]]) { if (!bank[k]?.length) continue; const s = ac.createBufferSource(), F = ac.createBiquadFilter(), g = gain(0, k === 'beam' || k === 'twin' ? fxBus : engine); s.buffer = bank[k][0]; s.loop = true; const rec = !made.includes(k); if (rec) { s.loopStart = 0.25; s.loopEnd = 8.25; } F.type = 'lowpass'; F.frequency.value = f; F.Q.value = 0.3; s.connect(F).connect(g); s.start(0, 0.25 + Math.random() * 2.5); L[k] = { k: rec ? LOOPS[k] : 1, g: g.gain, f: F.frequency, r: s.playbackRate }; }
   L.beam.g.value = 0; const bs = gain(0.5, send); fxBus.connect(bs);
 }
 export const setVolume = v => { vol = v; if (out) out.gain.value = v; };
@@ -53,7 +53,9 @@ export function flight(speed, thrust, beam, ground = 1, fly = 0) {
 }
 /* The street below: how near it is, how frightened its people are, and whether anyone has called for help. */
 export function crowd(near, fear, alarm) { if (!ac) return; for (const [k, v] of [['street', near * (1 - fear) * 0.3], ['panic', near * fear * 0.42], ['siren', alarm * 0.12]]) if (L[k]) to(L[k].g, v * L[k].k, 0.5); }
-export function hush() { if (ac) { flight(0, 0, 0, near); crowd(0, 0, 0); to(L.city.g, 0, 0.2); } }
+/* Rain around him, and how fast he flies through it: speed makes it a hiss on the armour. */
+export function weather(k, storm = 0, fast = 0) { if (!ac || !L.rain) return; to(L.rain.g, L.rain.k * k * (0.2 + 0.12 * storm) * (1 - 0.35 * fast), 0.5); to(L.rain.f, 2600 + 5200 * k + 3000 * fast, 0.5); to(L.rain.r, 0.94 + 0.2 * fast, 0.6); }
+export function hush() { if (ac) { flight(0, 0, 0, near); if (L.rain) to(L.rain.g, 0, 0.2); crowd(0, 0, 0); to(L.city.g, 0, 0.2); } }
 /* o: v loudness, r pitch, wet echo, cut low-pass in Hz (distance), pan, duck dips the engines so the hit reads */
 function play(name, { v = 1, r = 1, wet = 0.35, cut = 0, pan = 0, duck = 0, at = 0 } = {}) {
   if (!ac || !bank[name]?.length) return; const list = bank[name], t = ac.currentTime + at; let i = Math.random() * list.length | 0; if (list.length > 1 && i === last[name]) i = (i + 1) % list.length; last[name] = i;
@@ -91,6 +93,8 @@ export const sfx = {
   rubble(d) { const f = 1 - d / 420; if (f > 0.05) play(bank.rubble ? 'rubble' : 'land', { v: 0.5 * f, r: bank.rubble ? 1 : 0.7, wet: 0.5, cut: 700 + 5000 * f }); },
   glass(d) { const f = 1 - d / 320; if (f > 0.05) play('glass', { v: 0.4 * f, wet: 0.45, cut: 900 + 5000 * f }); },
   scream(d) { const f = 1 - d / 130; if (f > 0.05 && ac && ac.currentTime > (last.sc || 0)) { last.sc = ac.currentTime + 0.35; play('scream', { v: 0.42 * f, r: 0.88 + Math.random() * 0.26, wet: 0.5, pan: Math.random() - 0.5, cut: 800 + 4500 * f }); } },
+  /* f: 1 right here, near 0 far away. A close strike cracks first. */
+  thunder(f, close) { play('thunder', { v: 0.35 + 0.75 * f, r: 0.82 + 0.25 * f, wet: 0.5, cut: 260 + 7000 * f * f, duck: 0.35 * f }); if (close) play('spark', { v: 0.5, r: 0.6, wet: 0.6 }); },
   crash(d) { const f = 1 - d / 320; if (f > 0.05) play(bank.crash ? 'crash' : 'hit', { v: 0.6 * f, r: bank.crash ? 1 : 0.7, wet: 0.45, cut: 700 + 6000 * f }); },
   boom(d) { const k = Math.max(0.08, 1 - d / 700); play('boom', { v: 0.95 * k, r: 0.9 + 0.15 * k, wet: 0.4 + 0.4 * (1 - k), cut: 350 + 7000 * k * k, duck: 0.55 * k }); },
   hit() { play('hit', { v: 0.6, r: body.rate, wet: 0.3, duck: 0.3 }); },

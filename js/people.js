@@ -1,66 +1,80 @@
 /* People on the pavements. Up to a few hundred live around the player and are moved on as they fly. Each one is a small
    character with moving arms and legs; the bending is done by the graphics card, the thinking here. */
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import data from './crowddata.js';
 import { haze } from './sky.js';
 import { loft, clamp, lerp, damp } from './util.js';
-import { collide, inside, surface, P } from './city.js';
+import { collide, inside, surface, ny, P, street } from './city.js';
 import { sfx } from './audio.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), R = () => Math.random() - 0.5, pick = a => a[Math.random() * a.length | 0], UP = V(0, 1, 0);
 const SKIN = ['#f0c8a8', '#e0ac86', '#c68a5f', '#9c6540', '#6f4630', '#4c2f22'], HAIR = ['#17120f', '#2b1d14', '#4a3220', '#7a5a34', '#b08a4e', '#8a8a88', '#5a2a1c'], TOP = ['#e8e4da', '#1f2a3a', '#7d2f34', '#355c4b', '#c7863a', '#4b5f86', '#26272b', '#b9b2a4', '#8a4f6d', '#d3c04e', '#5c7f8f', '#a33d2c'], LEG = ['#22283a', '#1a1b1f', '#3a4b66', '#5b5346', '#8b8069', '#2f3b34', '#6a6f78'];
 export const LIGHT = { t: 0, go: ax => { const c = (LIGHT.t + (ax ? 13 : 0)) % 26; return c < 11; } }; // both road directions share one clock
 
-function body(fine, low) {
-  const out = [], n = fine ? [14, 8] : low ? [4, 1] : [6, 3], add = (g, part, mat) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); const c = g.attributes.position.count; g.setAttribute('aK', new THREE.BufferAttribute(new Float32Array(c * 2).map((_, i) => i % 2 ? mat : part), 2)); out.push(g); };
-  const L = (rows, part, mat, x = 0, z = 0, p = 2.2) => add(loft(rows.map(([y, w, f, b, dx = 0, dz = 0]) => ({ y, w, f, b: b ?? f, x: dx, z: dz + z, p })), { nu: n[0], nv: low ? Math.max(1, Math.round(rows.length * 0.5)) : Math.max(n[1], rows.length * (fine ? 2 : 1)), caps: !low }).translate(x, 0, 0), part, mat);
-  // torso, neck, head
-  L([[0.86, 0.15, 0.1], [0.94, 0.165, 0.115], [1.06, 0.145, 0.1], [1.25, 0.175, 0.115], [1.38, 0.185, 0.105], [1.45, 0.12, 0.08], [1.48, 0.055, 0.055]], 0, 1, 0, 0, 2.6); L([[1.44, 0.052, 0.052], [1.56, 0.05, 0.055]], 0, 0);
-  L([[1.52, 0.035, 0.05, 0.03, 0, 0.02], [1.555, 0.058, 0.078, 0.06, 0, 0.012], [1.62, 0.073, 0.09, 0.085], [1.69, 0.077, 0.088, 0.095], [1.745, 0.06, 0.066, 0.075], [1.775, 0.018, 0.02, 0.02]], 0, 0);
-  L([[1.6, 0.074, -0.02, 0.098], [1.66, 0.084, 0.01, 0.106], [1.7, 0.087, 0.088, 0.108], [1.755, 0.07, 0.078, 0.086], [1.79, 0.02, 0.024, 0.024]], 0, 3); // short hair
-  L([[1.36, 0.07, 0.0, 0.1], [1.5, 0.088, 0.0, 0.112], [1.66, 0.086, 0.0, 0.108]], 0, 6, 0, -0.012); // long hair, only on some
-  if (fine) { add(new THREE.ConeGeometry(0.014, 0.036, 5).rotateX(1.9).translate(0, 1.635, 0.096), 0, 0); for (const s of [-1, 1]) { add(new THREE.SphereGeometry(0.0105, 8, 6).translate(s * 0.03, 1.662, 0.079), 0, 4); add(new THREE.BoxGeometry(0.03, 0.006, 0.01).translate(s * 0.031, 1.683, 0.083), 0, 3); add(new THREE.SphereGeometry(0.016, 6, 5).scale(0.5, 1.2, 1).translate(s * 0.077, 1.645, 0), 0, 0); } add(new THREE.BoxGeometry(0.036, 0.006, 0.008).translate(0, 1.595, 0.083), 0, 5); }
-  add(new THREE.BoxGeometry(0.27, 0.36, 0.13).translate(0, 1.22, -0.17), 0, 7); // backpack, only on some
-  for (const [s, a, b] of [[-1, 1, 2], [1, 3, 4]]) {
-    L([[0.5, 0.056, 0.062], [0.7, 0.07, 0.078], [0.88, 0.085, 0.092]], a, 2, s * 0.085); L([[0.07, 0.042, 0.045], [0.3, 0.056, 0.058, 0.064], [0.5, 0.058, 0.062]], b, 2, s * 0.085);
-    L([[0.0, 0.044, 0.17, 0.07], [0.045, 0.046, 0.16, 0.07], [0.085, 0.04, 0.05, 0.06]], b, 4, s * 0.085, 0.01, 3);
-    const A = a + 4, B = b + 4, x = s * 0.225; L([[1.13, 0.04, 0.042], [1.28, 0.047, 0.05], [1.4, 0.056, 0.058], [1.44, 0.03, 0.035]], A, 1, x); L([[0.9, 0.03, 0.032], [1.0, 0.037, 0.038], [1.14, 0.041, 0.042]], B, 8, x); L([[0.79, 0.016, 0.03], [0.84, 0.02, 0.04], [0.9, 0.024, 0.032]], B, 0, x);
+/* The body is the person of the glass box in three light copies (crowddata.js). aK: the two limbs a point follows, how much it
+   follows the second, and what it is made of: 0 skin, 1 top, 2 trousers, 3 hair, 4 shoes, 6 long hair, 7 backpack, 9 phone. */
+const bytes = (s, T) => { const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < a.length; i++) a[i] = b.charCodeAt(i); return new T(a.buffer); };
+function body(level) {
+  const d = data[level], q = bytes(d.p, Uint16Array), m = bytes(d.nm, Int8Array), k = bytes(d.k, Uint8Array), pos = Array.from(q, (v, i) => d.lo[i % 3] + v / 65535 * (d.hi[i % 3] - d.lo[i % 3])), nor = Array.from(m, v => v / 127), kind = Array.from(k, (v, i) => i % 4 === 2 ? v / 255 : v), idx = Array.from(bytes(d.i, Uint16Array));
+  const add = (g, part, mat) => { const o = pos.length / 3, p = g.attributes.position, n = g.attributes.normal; for (let i = 0; i < p.count; i++) { pos.push(p.getX(i), p.getY(i), p.getZ(i)); nor.push(n.getX(i), n.getY(i), n.getZ(i)); kind.push(part, part, 0, mat); } for (const i of g.index ? g.index.array : p.array.keys()) if (i < p.count) idx.push(o + i); };
+  if (level !== 'far') {
+    const n = level === 'near' ? [16, 9] : [7, 4], L = (rows, mat) => add(loft(rows.map(([y, w, f, b, z = 0]) => ({ y, w, f, b, z, p: 2.3 })), { nu: n[0], nv: n[1] }), 0, mat);
+    L([[1.33, 0.075, -0.03, 0.055, 0.0], [1.45, 0.092, -0.01, 0.07, 0.015], [1.58, 0.094, 0.0, 0.085, 0.045], [1.70, 0.096, 0.035, 0.095, 0.06], [1.79, 0.075, 0.07, 0.08, 0.06], [1.825, 0.01, 0.01, 0.01, 0.06]], 6);
+    const bag = new THREE.BoxGeometry(0.29, 0.40, 0.15, 3, 3, 2), p = bag.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i) / 0.145, y = p.getY(i) / 0.2; p.setXYZ(i, p.getX(i) * (1 - 0.12 * y * y), p.getY(i) * (1 - 0.1 * x * x), p.getZ(i) - 0.02 * (1 - x * x) * (1 - y * y) + (y > 0.5 ? 0.02 : 0)); } bag.computeVertexNormals(); bag.translate(0, 1.24, -0.215); add(bag, 0, 7);
+    add(new THREE.BoxGeometry(0.075, 0.15, 0.012).translate(0.205, 0.82, 0.08), 8, 9); // a phone, held up to film
   }
-  add(new THREE.BoxGeometry(0.075, 0.15, 0.012).translate(0.225, 0.8, 0.045), 8, 9); // a phone, held up to film
-  return mergeGeometries(out);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('aK', new THREE.Float32BufferAttribute(kind, 4)); g.setIndex(idx); return g;
 }
+const v3 = a => `vec3(${a.map(x => x.toFixed(4)).join()})`, H = data.piv, picture = { value: null };
 const material = () => haze(new THREE.MeshStandardMaterial({ roughness: 0.85 }), 'people', sh => {
+  picture.value ||= new THREE.TextureLoader().load('tex/crowd.webp', t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true; }); sh.uniforms.uCrowd = picture;
   sh.vertexShader = sh.vertexShader.replace('#include <common>', /* glsl */`#include <common>
-    attribute vec2 aK; attribute vec4 aPose,aTop,aLeg,aWho; varying vec3 vCol; varying vec3 vLoc; varying float vMat;
+    attribute vec4 aK; attribute vec4 aPose,aTop,aLeg,aWho; varying vec3 vCol,vLoc,vOn; varying float vMat; varying float vArm; flat varying vec3 vTop,vLeg,vSkin; flat varying vec2 vBare;
     vec2 rot(vec2 p,float a){ float s=sin(a),c=cos(a); return vec2(c*p.x-s*p.y,s*p.x+c*p.y); }
-    void bone(inout vec3 p,inout vec3 n,float y,float x,float ax,float az){ p-=vec3(x,y,0.); p.yz=rot(p.yz,ax); n.yz=rot(n.yz,ax); p.xy=rot(p.xy,az); n.xy=rot(n.xy,az); p+=vec3(x,y,0.); }
-    void act(inout vec3 p,inout vec3 n){
-      float k=aK.x, g=aPose.y, run=smoothstep(1.,2.,g), G=min(g,1.), limp=aPose.w, up=max(aPose.z,0.), low=max(-aPose.z,0.);
-      if(k>.5&&k<4.5){ float s=k<2.5?-1.:1., f=aPose.x+(s>0.?0.:3.14159); float hip=-sin(f)*mix(.44,.85,run)*G-.12*run*G, kn=(.08+max(cos(f),0.)*mix(.95,1.75,run))*G;
+    void bone(inout vec3 p,inout vec3 n,vec3 c,float ax,float az){ p-=c; p.yz=rot(p.yz,ax); n.yz=rot(n.yz,ax); p.xy=rot(p.xy,az); n.xy=rot(n.xy,az); p+=c; }
+    /* where limb k takes a point: legs from hip and knee, arms from shoulder and elbow */
+    void act(float k,inout vec3 p,inout vec3 n){
+      float g=aPose.y, run=smoothstep(1.,2.,g), G=min(g,1.), limp=aPose.w, up=max(aPose.z,0.), low=max(-aPose.z,0.);
+      if(k>.5&&k<4.5){ float s=k<2.5?-1.:1., f=aPose.x+(s>0.?0.:3.14159); float hip=-sin(f)*mix(.44,.85,run)*G-.12*run*G, kn=(.08+max(cos(f),0.)*mix(.95,1.75,run))*G; vec3 S=vec3(s,1.,1.);
         hip+=-1.55*low+limp*(s>0.?-.5:.25)*(.6+aWho.x); kn+=2.0*low+limp*(s>0.?.9:.35);
-        if(mod(k,2.)<.5) bone(p,n,.5,s*.085,kn,0.); bone(p,n,.9,s*.085,hip,s*.05*limp*4.); }
-      if(k>4.5){ float s=k<6.5?-1.:1., f=aPose.x+(s>0.?3.14159:0.); float sh=-sin(f)*mix(.42,.8,run)*G, el=-mix(.18,1.5,run*G)-.1*G, out_=s*.07;
+        if(mod(k,2.)<.5) bone(p,n,${v3(H.knee)}*S,kn,0.); bone(p,n,${v3(H.hip)}*S,hip,s*.05*limp*4.); }
+      if(k>4.5){ float s=k<6.5?-1.:1., f=aPose.x+(s>0.?3.14159:0.); float sh=-sin(f)*mix(.42,.8,run)*G, el=-mix(.18,1.5,run*G)-.1*G, out_=s*mix(.09,.03,aLeg.w); vec3 S=vec3(s,1.,1.);
         float film=aWho.w*step(0.,s); sh=mix(sh,-1.25,film); el=mix(el,-1.0,film);
         sh=mix(sh,-2.75+.25*sin(aPose.x*2.+s),up); el=mix(el,-.45,up); out_=mix(out_,s*.35,up); sh=mix(sh,-2.3,low); el=mix(el,-1.9,low);
         sh+=limp*(s>0.?-1.7:.5); el+=limp*-.5; out_+=limp*s*.8;
-        if(mod(k,2.)<.5) bone(p,n,1.14,s*.225,el,0.); bone(p,n,1.42,s*.205,sh,out_); }
-      if(k<.5||k>4.5){ float lean=.16*run*G+.55*low; bone(p,n,.9,0.,lean,sin(aPose.x)*.03*G); }
-      p.y+=abs(cos(aPose.x))*.04*G-.40*low;
-      float w=aWho.y; p.x*=w; p.z*=mix(1.,w,.6); }`)
-    .replace('#include <beginnormal_vertex>', `float mt=aK.y; vec3 objectNormal=normal, pp=position; act(pp,objectNormal);
+        if(mod(k,2.)<.5) bone(p,n,${v3(H.el)}*S,el,0.); bone(p,n,${v3(H.sh)}*S,sh,out_); }
+      if(k<.5||k>4.5){ float lean=.16*run*G+.55*low; bone(p,n,vec3(0.,.95,0.),lean,sin(aPose.x)*.03*G); }
+      p.y+=abs(cos(aPose.x))*.04*G-.40*low; }
+    /* a woman's outline from the same body: narrower shoulders, waist and jaw, wider hips */
+    vec3 figure(vec3 p){ if(aLeg.w<.5) return p; float arm=aK.x>4.5?1.:0., y=p.y; float bell=exp(-pow((y-1.12)/.12,2.)), hips=exp(-pow((y-.93)/.13,2.)), bust=exp(-pow((y-1.29)/.075,2.));
+      if(arm>.5){ float s=sign(p.x); p.x=s*(.182+(abs(p.x)-.205)*.80); p.z=.026+(p.z-.026)*.82; return p; }
+      if(y<1.5){ p.x*=1.-.16*bell+.07*hips-.13*smoothstep(1.2,1.42,y); p.z=p.z*(1.-.14*bell)+(p.z>0.?.036*bust*smoothstep(.17,.06,abs(abs(p.x)-.07)):-.018*hips); if(y<.8) p.xz=mix(p.xz,vec2(sign(p.x)*.10+(p.x-sign(p.x)*.10)*.86,p.z*.88),smoothstep(.86,.7,y)); }
+      else { float j=smoothstep(1.68,1.57,y); p.x*=.95-.10*j; p.z=.06+(p.z-.06)*.95; if(y<1.56) p.x*=.86; } return p; }`)
+    .replace('#include <beginnormal_vertex>', `float mt=aK.w; vec3 rest=figure(position), objectNormal=normal, pp=rest; act(aK.x,pp,objectNormal); if(aK.z>.01){ vec3 p2=rest,n2=normal; act(aK.y,p2,n2); pp=mix(pp,p2,aK.z); objectNormal=normalize(mix(objectNormal,n2,aK.z)); }
+      pp.x*=aWho.y; pp.z*=mix(1.,aWho.y,.6);
       if((mt>5.5&&mt<6.5&&aLeg.w<.5)||(mt>6.5&&mt<7.5&&aWho.z<.5)||(mt>8.5&&aWho.w<.5)) pp=vec3(0.,-9.,0.);`)
-    .replace('#include <begin_vertex>', `vec3 transformed=pp; vMat=mt; vLoc=position; float sk=floor(aTop.w), hr=fract(aTop.w)*10.;
-      vec3 skin=sk<.5?vec3(.86,.57,.40):sk<1.5?vec3(.74,.41,.24):sk<2.5?vec3(.56,.25,.115):sk<3.5?vec3(.33,.13,.05):sk<4.5?vec3(.16,.062,.03):vec3(.075,.03,.016);
-      vec3 hair=hr<1.?vec3(.008,.006,.005):hr<2.?vec3(.024,.012,.007):hr<3.?vec3(.07,.032,.014):hr<4.?vec3(.19,.10,.034):hr<5.?vec3(.43,.25,.08):hr<6.?vec3(.26):vec3(.10,.023,.011);
-      float sleeve=step(.5,fract(aWho.x*7.3)); vCol=mt<.5?skin:mt<1.5?aTop.rgb:mt<2.5?aLeg.rgb:mt<3.5?hair:mt<4.5?vec3(.022):mt<5.5?skin*vec3(.55,.33,.3):mt<6.5?hair:mt<7.5?aLeg.rgb*.5+.02:mt<8.5?mix(skin,aTop.rgb,sleeve):vec3(.01);`);
-  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCol,vLoc; varying float vMat;')
-    .replace('#include <color_fragment>', 'diffuseColor.rgb=vCol*(vMat>.5&&vMat<2.5?.82+.36*vnoise(vLoc.xy*vec2(26.,9.)+vCol.xy*90.):1.); if(vMat>.5&&vMat<1.5) diffuseColor.rgb*=1.-.45*(1.-smoothstep(.905,.93,vLoc.y));');
+    .replace('#include <begin_vertex>', `vec3 transformed=pp; vMat=mt; vLoc=position; vOn=normal; float sk=floor(aTop.w), hr=fract(aTop.w)*10.;
+      vec3 skin=sk<.5?vec3(.72,.44,.31):sk<1.5?vec3(.60,.33,.21):sk<2.5?vec3(.45,.22,.12):sk<3.5?vec3(.28,.125,.062):sk<4.5?vec3(.15,.068,.036):vec3(.075,.034,.02);
+      vec3 hair=hr<1.?vec3(.010,.008,.007):hr<2.?vec3(.028,.016,.010):hr<3.?vec3(.07,.035,.017):hr<4.?vec3(.17,.095,.038):hr<5.?vec3(.36,.225,.09):hr<6.?vec3(.26):vec3(.10,.028,.012);
+      vArm=mix(step(4.5,aK.x),step(4.5,aK.y),aK.z); vTop=aTop.rgb; vLeg=aLeg.rgb; vSkin=skin; vBare=vec2(step(.45,fract(aWho.x*7.3)),step(.80,fract(aWho.x*11.7)));
+      vCol=mt<.5?skin:mt<2.5?aTop.rgb:mt<3.5?hair:mt<4.5?mix(vec3(.05,.038,.03),vec3(.6),step(.66,fract(aWho.x*5.1))):mt<6.5?hair:mt<7.5?aLeg.rgb*.5+.02:vec3(.01);`);
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uCrowd; varying vec3 vCol,vLoc,vOn; varying float vMat,vArm; flat varying vec3 vTop,vLeg,vSkin; flat varying vec2 vBare;')
+    .replace('#include <color_fragment>', /* glsl */`{ vec3 c=vCol; float ax=abs(vLoc.x), x0=ax>.19?.19+(ax-.19)/(1.-.3*smoothstep(.95,1.3,vLoc.y)):ax; x0*=sign(vLoc.x); bool front=vOn.z>0.; float mt=vMat;
+      if(mt>.5&&mt<2.5){ bool top_=vLoc.y>.985||vArm>.5; mt=top_?1.:2.; c=top_?vTop:vLeg; if(top_?vBare.x>.5&&vArm>.5&&vLoc.y<1.21:vBare.y>.5&&vLoc.y<.555) c=vSkin; }
+      if(mt<2.5||mt>3.5&&mt<4.5){ vec2 q=vec2(clamp(x0/.9+.5,.02,.98),clamp(vLoc.y/1.85,.002,.998));
+        vec2 uv=front?(vLoc.y>1.56&&ax<.105&&mt<.5?vec2(.6667+(vLoc.x/.22+.5)/3.,(1.81-vLoc.y)/.26*.25+.5):vec2(q.x*.6667,1.-q.y)):vec2(.6667+(1.-q.x)/3.,.5-q.y*.5); uv.y=1.-uv.y;
+        vec3 d=texture2D(uCrowd,uv).rgb; c*=mt<.5?d/vec3(0.512,0.724,0.701):mt<1.5?vec3(mix(1.,dot(d,vec3(.8333)),.9)):mix(vec3(1.),d*2.5,mt>3.?.8:.85); }
+      else if(mt<6.5){ float a=atan(vLoc.x,vLoc.z-.06); c*=.6+.9*vnoise(vec2(a*34.,vLoc.y*5.)); }
+      else if(mt<7.5) c*=.75+.5*vnoise(vLoc.xy*vec2(40.,26.))-.35*(1.-smoothstep(.004,.008,abs(vLoc.y-1.2)));
+      diffuseColor.rgb=c; }`)
+    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=vMat<.5?.55:vMat>2.5&&vMat<6.5?.6:.88;')
+    .replace('#include <emissivemap_fragment>', '{ float k=1.-clamp(dot(normalize(vViewPosition),normal),0.,1.); totalEmissiveRadiance+=diffuseColor.rgb*k*k*.10; }');
 });
 
 export class People {
   constructor(scene, fx) {
     this.fx = fx; this.N = 240; this.list = []; this.down = 0; this.fear = 0; this.scene = scene; const mat = material();
-    this.sets = [[body(true), 90], [body(false), this.N], [body(false, true), this.N]].map(([g, n]) => { const at = k => { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(k, a); return a; }, a = { pose: at('aPose'), top: at('aTop'), leg: at('aLeg'), who: at('aWho') }, m = new THREE.InstancedMesh(g, mat, n); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.receiveShadow = true; m.count = 0; scene.add(m); return { m, a, n }; });
+    this.sets = [[body('near'), 90], [body('mid'), this.N], [body('far'), this.N]].map(([g, n]) => { const at = k => { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(k, a); return a; }, a = { pose: at('aPose'), top: at('aTop'), leg: at('aLeg'), who: at('aWho') }, m = new THREE.InstancedMesh(g, mat, n); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.receiveShadow = true; m.count = 0; scene.add(m); return { m, a, n }; });
     // a soft dark patch under each person and car near the camera
     this.blob = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, vertexShader: 'varying vec2 vU; void main(){ vU=uv*2.-1.; gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }', fragmentShader: 'varying vec2 vU; void main(){ float d=length(vU); gl_FragColor=vec4(0.,0.,0.,.55*smoothstep(1.,.1,d)); }' }), 420); this.blob.frustumCulled = false; this.blob.renderOrder = 2; this.blob.count = 0; scene.add(this.blob);
     this.o = new THREE.Object3D(); this.c = new THREE.Color();
@@ -72,9 +86,10 @@ export class People {
   }
   /* A free spot on a pavement, `far` metres away or more unless the street is being filled for the first time. */
   spot(c, near, far) {
+    if (ny) { for (let k = 0; k < 14; k++) { const a = Math.random() * 6.283, r = near + (far - near) * Math.sqrt(Math.random()), q = ny.walk.start(c.x + Math.cos(a) * r, c.z + Math.sin(a) * r); if (!q || Math.hypot(q.x - c.x, q.z - c.z) < near * 0.9 || surface(q.x, q.z) !== 0 || inside(q.x, 1, q.z, 0.4)) continue; const o = this.make(q.x, q.z, 1, 1); o.id = q.id; o.way = q.way; ny.walk.aim(o); o.yaw = Math.atan2(o.goal.x - q.x, o.goal.z - q.z); return o; } return null; }
     for (let k = 0; k < 14; k++) {
       const a = Math.random() * 6.283, r = near + (far - near) * Math.sqrt(Math.random()), ax = Math.random() < 0.5 ? 1 : 0, off = (Math.random() < 0.5 ? 11.3 : -11.3) + R() * 2.2, x0 = c.x + Math.cos(a) * r, z0 = c.z + Math.sin(a) * r, line = v => (Math.floor(v / P) + 0.5) * P + off, x = ax ? line(x0) : x0, z = ax ? z0 : line(z0);
-      if (Math.hypot(x, z) > 1430 || surface(x, z) !== 0 || surface(x + 14, z) !== 0 || surface(x, z + 14) !== 0 || surface(x, z + 45) !== 0 || inside(x, 1, z, 0.5)) continue; return this.make(x, z, ax, Math.random() < 0.5 ? 1 : -1);
+      if (!street(x, z) || surface(x, z) !== 0 || surface(x + 14, z) !== 0 || surface(x, z + 14) !== 0 || surface(x, z + 45) !== 0 || inside(x, 1, z, 0.5)) continue; return this.make(x, z, ax, Math.random() < 0.5 ? 1 : -1);
     } return null;
   }
   scare(p, r, k = 1) { for (const o of this.list) if (o.st !== 'air' && o.st !== 'down') { const d = Math.hypot(o.p.x - p.x, o.p.z - p.z); if (d < r) { if (o.st !== 'flee' && Math.random() < 0.05) sfx.scream(o.p.distanceTo(this.cam)); const cower = o.st !== 'flee' && Math.random() < 0.16; o.st = cower ? 'cower' : 'flee'; o.t = (5 + Math.random() * 8) * k; o.from = p.clone(); o.film = 0; } } }
@@ -104,14 +119,18 @@ export class People {
         if (o.st === 'flee') {
           panic++; const f = o.from; run = o.hurt ? 1 : 2; want = o.hurt ? 1.3 : 3.6 + o.slow; yaw = Math.atan2(o.p.x - f.x, o.p.z - f.z) + Math.sin(o.id * 40 + o.t * 0.7) * 0.5; arm = o.id > 0.62 && !o.hurt ? 1 : 0; if (o.t <= 0) { o.st = 'back'; }
         } else if (o.st === 'cower') { arm = -1; if (o.t <= 0) o.st = 'flee', o.t = 6; panic++; }
+        else if (o.st === 'back' && o.way) { ny.walk.join(o); o.st = 'walk'; run = 1; want = o.slow; }
         else if (o.st === 'back') { const line = v => Math.floor(v / P) * P + P / 2, lx = line(o.p.x), lz = line(o.p.z), ex = o.p.x - lx, ez = o.p.z - lz; o.ax = Math.abs(ex) < Math.abs(ez) ? 1 : 0; const t = 11.3 + (o.id - 0.5) * 2.2, k = o.ax ? ex : ez; o.side = (o.ax ? lx : lz) + (k < 0 ? -t : t); const gap = o.side - (o.ax ? o.p.x : o.p.z); run = 1; want = o.slow; yaw = o.ax ? Math.atan2(gap, 0.4 * o.dir) : Math.atan2(0.4 * o.dir, gap); if (Math.abs(gap) < 0.4) o.st = 'walk'; }
         else { // walking along the pavement; at a kerb, wait for the cars to be stopped, and at a corner sometimes turn
+          if (o.way) { const g = o.goal, gx = g.x - o.p.x, gz = g.z - o.p.z; want = o.slow; run = 1; yaw = Math.atan2(gx, gz); if (gx * gx + gz * gz < 0.6) { ny.walk.next(o); o.hold = o.goal.cross; } if (o.hold) { if (LIGHT.go(o.goal.ax)) o.hold = false; else { want = 0; run = 0; } } }
+          else {
           const s = o.ax ? o.p.z : o.p.x, cell = Math.floor(s / P) * P + P / 2, rel = (s - cell) * o.dir; want = o.slow; run = 1; yaw = o.ax ? (o.dir > 0 ? 0 : Math.PI) : o.dir * Math.PI / 2;
           if (rel > -9.9 && rel < -9.3 && LIGHT.go(o.ax ? 0 : 1)) { want = 0; run = 0; }
           if (rel > -11.6 && rel < -11 && o.turn !== cell) { o.turn = cell; if (Math.random() < 0.4) { const old = o.ax ? o.p.z : o.p.x; o.ax = 1 - o.ax; o.side = old; const lc = Math.floor((o.ax ? o.p.z : o.p.x) / P) * P + P / 2; o.dir = (o.ax ? o.p.z : o.p.x) > lc ? 1 : -1; } }
           const drift = o.side - (o.ax ? o.p.x : o.p.z); if (Math.abs(drift) > 0.05 && want) yaw += clamp(drift, -1, 1) * 0.5 * (o.ax ? o.dir : -o.dir);
+          }
           if (heroNear && D < 26 && mv < 14) { if (o.look === undefined) o.look = Math.random(); if (o.look < 0.55) { want = 0; run = 0; yaw = Math.atan2(dx, dz); o.film = lerp(o.film, o.look < 0.3 ? 1 : 0, damp(5, dt)); if (o.look > 0.45) arm = 0.9; } } else { o.film *= Math.exp(-5 * dt); if (D > 40) o.look = undefined; }
-          if (surface(o.p.x + Math.sin(yaw) * 3, o.p.z + Math.cos(yaw) * 3) !== 0) { o.dir *= -1; }
+          if (surface(o.p.x + Math.sin(yaw) * 3, o.p.z + Math.cos(yaw) * 3) !== 0) { if (o.way) ny.walk.turn(o); else o.dir *= -1; }
         }
         let d = (yaw - o.yaw) % 6.283; if (d > Math.PI) d -= 6.283; if (d < -Math.PI) d += 6.283; o.yaw += d * damp(o.st === 'flee' ? 7 : 5, dt); o.sp = lerp(o.sp ?? want, want, damp(5, dt));
         if (o.sp > 0.02) { const nx = o.p.x + Math.sin(o.yaw) * o.sp * dt, nz = o.p.z + Math.cos(o.yaw) * o.sp * dt; B.set(nx, 0.9, nz); if (o.st === 'walk' && !o.near) { o.p.x = nx; o.p.z = nz; } else { collide(B, 0.38, N); o.p.x = B.x; o.p.z = B.z; } o.near = o.st !== 'walk'; if (o.st === 'flee' && surface(o.p.x + Math.sin(o.yaw) * 2, o.p.z + Math.cos(o.yaw) * 2) !== 0) o.from.set(o.p.x + Math.sin(o.yaw) * 20, 0, o.p.z + Math.cos(o.yaw) * 20); }
@@ -137,4 +156,4 @@ export class People {
 }
 const Q = new THREE.Quaternion(), A = V(), B = V(), N = V(), E = new THREE.Euler();
 /* For other parts that need a crowd of their own. */
-export const crowdBody = () => body(false), crowdMaterial = people => people.sets[0].m.material;
+export const crowdBody = () => body('mid'), crowdMaterial = people => people.sets[0].m.material;

@@ -251,7 +251,7 @@ export default kit => {
     },
     hud(h) {
       if (cur) cur.hud(h); else for (const o of open) h.mark(o.at(), o.ask, hot, 7); panel(h);
-      if (!touch && save.view !== 2) { const r = 56, x = 24 + r, y = 50 + r, cy = Math.cos(me.yaw), sy = Math.sin(me.yaw), range = 1400, at = (p, k) => { const a = p.x - me.p.x, b = p.z - me.p.z; return [(-a * cy + b * sy) / range, (a * sy + b * cy) / range, k]; }; drawMap(h.c, x, y, r, [at(kit.HOME, 1), ...dots().map(d => at(d.p, d.k)), ...(cur?.id === 'bridge' ? war.drones.filter(d => !d.hidden).map(d => at(d.p, 0)) : [])], h.glow); h.c.font = '600 13px Saira, sans-serif'; }
+      if (!touch && save.view !== 2) { const r = 56, x = 24 + r, y = 122 + r, cy = Math.cos(me.yaw), sy = Math.sin(me.yaw), range = 1400, at = (p, k) => { const a = p.x - me.p.x, b = p.z - me.p.z; return [(-a * cy + b * sy) / range, (a * sy + b * cy) / range, k]; }; drawMap(h.c, x, y, r, [at(kit.HOME, 1), ...dots().map(d => at(d.p, d.k)), ...(cur?.id === 'bridge' ? war.drones.filter(d => !d.hidden).map(d => at(d.p, 0)) : [])], h.glow); h.c.font = '600 13px Saira, sans-serif'; }
     },
     goal: () => `${count ? `${count} answered   ` : ''}${(save.bank || 0).toLocaleString('en-US')} points to spend`,
     dots,
