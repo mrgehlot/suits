@@ -14,7 +14,7 @@ import { CITY, MAP } from './place.js';
 import { ROAD, alter, tint } from './look-india.js';
 import { prepare, build, hurt as scar } from './landmarks.js';
 import { furnish } from './streetlife.js';
-import { drape, hill, hillEnd, hilly, lie, peak } from './hills.js';
+import { drape, drapeFar, hill, hillEnd, hilly, lie, peak } from './hills.js';
 export { hill, hillEnd, lie };
 
 const things = CITY.things && (await import(CITY.things)).default, packed = (await import(CITY.data)).default, U = 0.2, [X0, X1, Z0, Z1] = CITY.box, TILE = 440, CELL = 2.5, SEA = -5;
@@ -138,7 +138,10 @@ export const town = {
     this.city = city; city.nyw = W; if (hilly) city.sight.rise = peak; this.T = T; const t0 = performance.now(); this.ground(); this.roads(); this.raise(); const t1 = performance.now(); this.shore(); this.bridges(); this.trees(); this.lamps(); this.dress(); this.ms = [Math.round(t1 - t0), Math.round(performance.now() - t1)];
   },
   /* flat pieces lie on the ground in layers, each nudged towards the eye so that they never flicker */
-  layer(geo, mat, k) { if (hilly) { geo = drape(geo); if (!geo.attributes.normal) geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.array.length).map((_, i) => i % 3 === 1 ? 1 : 0), 3)); } geo.computeBoundingSphere(); const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; m.renderOrder = 1 + k * 0.1; this.city.scene.add(m); return m; },
+  layer(geo, mat, k) { let far = null; if (hilly) { const own = geo; geo = drape(own); if (geo !== own) { far = drapeFar(own); far.computeBoundingSphere(); } if (!geo.attributes.normal) geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.array.length).map((_, i) => i % 3 === 1 ? 1 : 0), 3)); } geo.computeBoundingSphere(); const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; m.renderOrder = 1 + k * 0.1; this.city.scene.add(m);
+    if (far) { (this.slopes ||= []).push({ m, near: geo, far }); geo.computeBoundingBox(); const b = geo.boundingBox; this.city.sight.keep(m, { x0: b.min.x, x1: b.max.x, y0: b.min.y, y1: b.max.y, z0: b.min.z, z1: b.max.z }, 0, 1e9); } return m; },
+  /* Hills more than 2 km off are drawn on the wide net, all of them at once so that streets and lawns stay on the land. */
+  net(e) { const far = e.z > hillEnd + (this.wide ? 1900 : 2100); if (!this.slopes || far === !!this.wide) return; this.wide = far; for (const s of this.slopes) s.m.geometry = far ? s.far : s.near; },
   sheet(R) { R.x = R.z = 0; const nr = R.u(); let n = 0; for (let i = 0; i < nr; i++) n += R.u(); const p = new Float32Array(n * 3); for (let i = 0; i < n; i++) { R.go(); p[i * 3] = R.x * U; p[i * 3 + 2] = R.z * U; } const t = R.u() * 3, idx = new Uint32Array(t); let l = 0; for (let i = 0; i < t; i++) idx[i] = l += R.s(); for (let i = 0; i < t; i += 3) { const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3; if ((p[b] - p[a]) * (p[c + 2] - p[a + 2]) - (p[c] - p[a]) * (p[b + 2] - p[a + 2]) > 0) { const q = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = q; } } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1)); return g; },
 
   ground() {
@@ -206,7 +209,7 @@ export const town = {
         if (i) { I[q++] = v - 4; I[q++] = v - 2; I[q++] = v - 3; I[q++] = v - 3; I[q++] = v - 2; I[q++] = v - 1; }
       } }
       for (let i = 0; i < q; i += 3) { const a = I[i] * 3, b = I[i + 1] * 3, c = I[i + 2] * 3; if ((P[b] - P[a]) * (P[c + 2] - P[a + 2]) - (P[c] - P[a]) * (P[b + 2] - P[a + 2]) > 0) { const t = I[i + 1]; I[i + 1] = I[i + 2]; I[i + 2] = t; } }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('aU', new THREE.BufferAttribute(A, 4)); g.setAttribute('aE', new THREE.BufferAttribute(E, 3)); g.setIndex(new THREE.BufferAttribute(I, 1)); const lain = this.layer(g, under ? this.pave : this.tar, under ? 1.4 : 2).geometry; for (const a of [...Object.values(lain.attributes), lain.index]) a.onUpload(function () { this.array = null; }); // never read again
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('aU', new THREE.BufferAttribute(A, 4)); g.setAttribute('aE', new THREE.BufferAttribute(E, 3)); g.setIndex(new THREE.BufferAttribute(I, 1)); const lain = this.layer(g, under ? this.pave : this.tar, under ? 1.4 : 2).geometry; for (const a of [...Object.values(lain.attributes), lain.index, ...(lain === g ? [] : [...Object.values(this.slopes.at(-1).far.attributes), this.slopes.at(-1).far.index])]) a.onUpload(function () { this.array = null; }); // never read again
     }
   },
 

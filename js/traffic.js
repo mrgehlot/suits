@@ -9,10 +9,11 @@ import { haze } from './sky.js';
 import { rng, clamp, damp, lerp } from './util.js';
 import { bridged, collide, height, hill, lie, ny, P, SEA, street } from './city.js';
 import { LIGHT } from './people.js';
+import { deckways, rise } from './deckways.js';
 import { sfx } from './audio.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), R = () => Math.random() - 0.5, UP = V(0, 1, 0), N = V(), Q = new THREE.Quaternion(), A = V(), D = V();
-const SPOT = {};
+const SPOT = {}, TILT = new THREE.Euler(0, 0, 0, 'YXZ');
 export class Traffic {
   constructor(scene, city, fx) {
     this.fx = fx; this.sight = city.sight; const r = rng(91); this.max = 760;
@@ -26,7 +27,7 @@ export class Traffic {
         else if(vK>3.5) diffuseColor.rgb=vec3(.016); else if(vK>1.5) diffuseColor.rgb=vK>2.5?vec3(.25,.01,.01):vec3(.75); else if(vK>.5) diffuseColor.rgb=vec3(.012,.015,.018);
         else { float w=fwidth(vP.z), side_=step(.62,abs(vP.x))*step(.33,vP.y); float seam=(thin(vP.z-vD.x,.014,w)+thin(vP.z-vD.y,.014,w)+thin(vP.z-vD.z,.014,w))*side_; diffuseColor.rgb*=1.-.75*min(seam,1.)*fine_; diffuseColor.rgb*=.55+.45*smoothstep(.2,.55,vP.y); }
         if(vS>1.5) diffuseColor.rgb=mix(vec3(.014),vec3(.09,.045,.02),step(.55,fbm(vP.xz*3.+vP.y*2.)));`)
-        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=vS>1.5||vK>3.5&&vK<4.5?.9:vK>.5&&vK<1.5?.05:vK>7.5?.92:vK>5.5?.5:vK>4.5?.35:roughness;')
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=vS>1.5||vK>3.5&&vK<4.5?.9:vK>.5&&vK<1.5?.05:vK>10.5?.62:vK>9.5&&vK<10.5?.92:vK>7.5?.92:vK>5.5?.5:vK>4.5?.35:roughness;')
         .replace('#include <emissivemap_fragment>', 'if(vS<1.5){ if(vK>2.5&&vK<3.5) totalEmissiveRadiance+=vec3(1.,.05,.02)*(vRun*mix(.12,3.,uNight)+vS*3.); else if(vK>1.5&&vK<2.5) totalEmissiveRadiance+=vec3(1.,.9,.72)*vRun*mix(.45,6.,uNight); } if(vP.y<4.) totalEmissiveRadiance+=diffuseColor.rgb*vec3(1.,.68,.40)*(.08+.26*max(normalize((vec4(normal,0.)*viewMatrix).xyz).y,0.))*uNight;');
     });
     const IN = CITY?.india && india(MAP), TYPES = this.types = IN ? IN.types : CUTS.map((cut, i) => ({ make: f => car(i, f), cut, l: 2.35, w: 1.1, hp: 60 })); // what drives here: shape, where doors end, half length and width, how much it takes
@@ -41,12 +42,12 @@ export class Traffic {
     // lanes: every stretch of road, both ways, one lane each, with parked cars beside it
     this.lanes = []; this.cars = [];
     const dry = (x, z) => bridged(x, z) || street(x, z) && height(x, z) === 0;
-    if (ny) { this.lanes = this.parked.lanes; for (const l of this.lanes) { l.up = l.z0 < ny.hillEnd ? ny.hillEnd : -1e9; } } else for (const ax of [0, 1]) for (let i = -44; i < 44; i++) { const line = (i + 0.5) * P, ok = s => ax ? dry(line, s) : dry(s, line); for (let a = -5000, b; a < 4000; a = b + 10) { b = a; if (!ok(a)) continue; while (ok(b + 10)) b += 10; if (b - a < 150) continue; for (const dir of [1, -1]) for (const off of [2.9]) this.lanes.push({ ax, x: line + off * dir * (ax ? -1 : 1), a, b, dir, cars: [] }); } }
+    if (ny) { this.lanes = [...this.parked.lanes, ...deckways()]; for (const l of this.lanes) { l.up = l.z0 < ny.hillEnd ? ny.hillEnd : -1e9; } } else for (const ax of [0, 1]) for (let i = -44; i < 44; i++) { const line = (i + 0.5) * P, ok = s => ax ? dry(line, s) : dry(s, line); for (let a = -5000, b; a < 4000; a = b + 10) { b = a; if (!ok(a)) continue; while (ok(b + 10)) b += 10; if (b - a < 150) continue; for (const dir of [1, -1]) for (const off of [2.9]) this.lanes.push({ ax, x: line + off * dir * (ax ? -1 : 1), a, b, dir, cars: [] }); } }
     const total = this.lanes.reduce((s, l) => s + l.b - l.a, 0), n = total / ((IN ? IN.dense : ny ? 80 : 200) * (WEAK ? 1.8 : 1)) | 0;
     for (const l of this.lanes) { const k = Math.round((l.b - l.a) / total * n); for (let i = 0; i < k; i++) { const c = { l, s: (i + 0.2 + r() * 0.6) / k * (l.b - l.a), v: 9, top: 8.5 + r() * 6, style: 0, col: null, hp: 60, st: 0, y0: 0, p: V(), q: new THREE.Quaternion(), w: V(), vel: V(), t: 0, stop: 0, brake: 0, yaw: l.ax ? (l.dir > 0 ? 0 : Math.PI) : l.dir * Math.PI / 2 }; const at = l.path ? ny.place(l, c.s, SPOT) : c.p; c.style = pick(r, at.x, at.z); c.col = paint(r, c.style); c.hp = TYPES[c.style].hp; c.aside = IN ? (r() - 0.5) * IN.side(c.style) : 0; if (TYPES[c.style].l > 4) c.top = 8 + r() * 2; l.cars.push(c); this.cars.push(c); } l.cars.sort((a, b) => a.s - b.s); }
     this.o = new THREE.Object3D();
   }
-  place(c) { const l = c.l; if (l.path) { ny.place(l, c.s, SPOT); const e = c.aside || 0; c.p.set(SPOT.x + Math.cos(SPOT.yaw) * e, 0, SPOT.z - Math.sin(SPOT.yaw) * e); c.p.y = c.y0 = SPOT.z < l.up ? hill(c.p.x, c.p.z) : 0; c.yaw = SPOT.yaw; return; } const w = l.dir > 0 ? l.a + c.s : l.b - c.s; c.p.set(l.ax ? l.x : w, 0, l.ax ? w : l.x); }
+  place(c) { const l = c.l; if (l.path) { ny.place(l, c.s, SPOT); const e = c.aside || 0; c.p.set(SPOT.x + Math.cos(SPOT.yaw) * e, 0, SPOT.z - Math.sin(SPOT.yaw) * e); c.yaw = SPOT.yaw; c.p.y = c.y0 = l.ys ? rise(l, c.s, SPOT).y : SPOT.z < l.up ? hill(c.p.x, c.p.z) : 0; c.up = l.ys ? SPOT.up : 0; return; } const w = l.dir > 0 ? l.a + c.s : l.b - c.s; c.p.set(l.ax ? l.x : w, 0, l.ax ? w : l.x); }
   reset() { for (const c of this.cars) { c.hp = this.types[c.style].hp; c.st = 0; c.stop = 0; } }
   *all() { yield* this.seen || []; yield* this.parked.by; }
   /* A parked car joins the traffic, to be thrown about like the rest. */
@@ -69,12 +70,12 @@ export class Traffic {
         else { const w = l.dir > 0 ? l.a + c.s : l.b - c.s, cell = Math.floor(w / P) * P + P / 2, rel = (w - cell) * l.dir; if (rel < -15 && rel > -15 - 5 - c.v * 1.5 && !LIGHT.go(l.ax)) v = Math.min(v, Math.max(0, (-15.6 - rel) * 0.8)); }
         if (c.stop > 0) { c.stop -= dt; v = 0; }
         // somebody or something in the way
-        if (me.p.y - c.p.y < 4 && c.near) { const dx = me.p.x - c.p.x, dz = me.p.z - c.p.z, sx = Math.sin(c.yaw), sz = Math.cos(c.yaw), a = dx * sx + dz * sz; if (a > 0 && a < 14 && Math.abs(dx * sz - dz * sx) < 2.2) v = Math.min(v, Math.max(0, (a - 4.4) * 0.8)); }
+        if (Math.abs(me.p.y - c.p.y) < 4 && c.near) { const dx = me.p.x - c.p.x, dz = me.p.z - c.p.z, sx = Math.sin(c.yaw), sz = Math.cos(c.yaw), a = dx * sx + dz * sz; if (a > 0 && a < 14 && Math.abs(dx * sz - dz * sx) < 2.2) v = Math.min(v, Math.max(0, (a - 4.4) * 0.8)); }
         const was = c.v; c.v += clamp(v - c.v, -8 * dt, 2.6 * dt); c.brake = c.v < was - 0.4 * dt || c.v < 0.3 ? 1 : 0; c.s += c.v * dt; if (c.s > len) { c.s -= len; C.push(C.splice(k, 1)[0]); C.sort((a, b) => a.s - b.s); break; } this.place(c);
       }
     }
     const TYPES_ = this.types, o = this.o, near = TYPES_.map(() => 0), far = TYPES_.map(() => 0), ram = c => { const L = Math.hypot(me.p.x - c.p.x, me.p.z - c.p.z); // the suit against a car
-        const { l: hl, w: hw } = this.types[c.style]; if (L < Math.max(2.5, hl + 0.6) && me.p.y - c.p.y < (hl > 4 ? 3.9 : 2.7)) { const sx = Math.sin(c.yaw), sz = Math.cos(c.yaw), dx1 = me.p.x - c.p.x, dz1 = me.p.z - c.p.z, a = dx1 * sx + dz1 * sz, b = dx1 * sz - dz1 * sx; if (Math.abs(a) < hl + 0.55 && Math.abs(b) < hw + 0.55) { if (mv > 22 || me.hero === 2 && me.ht < 0.12) this.blow(c, me.v.clone().multiplyScalar(0.4)); else if (Math.abs(a) - hl > Math.abs(b) - hw) { const k = Math.sign(a) * (hl + 0.6) - a; me.p.x += sx * k * 0.5; me.p.z += sz * k * 0.5; } else { const k = Math.sign(b) * (hw + 0.6) - b; me.p.x += sz * k * 0.5; me.p.z -= sx * k * 0.5; } } } };
+        const { l: hl, w: hw } = this.types[c.style]; if (L < Math.max(2.5, hl + 0.6) && me.p.y - c.p.y > -1.5 && me.p.y - c.p.y < (hl > 4 ? 3.9 : 2.7)) { const sx = Math.sin(c.yaw), sz = Math.cos(c.yaw), dx1 = me.p.x - c.p.x, dz1 = me.p.z - c.p.z, a = dx1 * sx + dz1 * sz, b = dx1 * sz - dz1 * sx; if (Math.abs(a) < hl + 0.55 && Math.abs(b) < hw + 0.55) { if (mv > 22 || me.hero === 2 && me.ht < 0.12) this.blow(c, me.v.clone().multiplyScalar(0.4)); else if (Math.abs(a) - hl > Math.abs(b) - hw) { const k = Math.sign(a) * (hl + 0.6) - a; me.p.x += sx * k * 0.5; me.p.z += sz * k * 0.5; } else { const k = Math.sign(b) * (hw + 0.6) - b; me.p.x += sz * k * 0.5; me.p.z -= sx * k * 0.5; } } } };
     this.parked.update(dt, cam); const low = cam.y - hill(cam.x, cam.z) < 90; if (low) this.parked.shade(cam, people); if (low) for (const c of this.parked.by) if (Math.abs(c.p.x - cam.x) + Math.abs(c.p.z - cam.z) < 130) people.shade(c.p.x, c.p.z, c.yaw, TYPES_[c.style].w + 0.35, TYPES_[c.style].l + 0.4); for (const c of [...this.parked.by]) if (Math.abs(c.p.x - me.p.x) < 3 && Math.abs(c.p.z - me.p.z) < 3) ram(c); busy.push(this.loose);
     for (const l of busy) for (const c of l.cars) {
       const dx = c.p.x - cam.x, dz = c.p.z - cam.z, d2 = dx * dx + dz * dz; c.near = d2 < 90000;
@@ -83,8 +84,8 @@ export class Traffic {
         if (c.t < 26 && d2 < 160000 && Math.random() < dt * 9) { this.fx.smoke.emit(c.p.x + R(), c.p.y + 1.1, c.p.z + R(), 0.6 + R(), 2.6 + Math.random(), R(), 2.6, 0.7, 3.4, 0.06, 0.055, 0.05, 0.55, 0.4, -0.4); if (c.t < 18) this.fx.glow.emit(c.p.x + R() * 1.4, c.p.y + 0.8, c.p.z + R() * 1.4, R(), 1.8, R(), 0.45, 1.3, 0.3, 2.6, 0.8, 0.14, 0.8, 1); }
         if (c.t > 45 && d2 > 40000) { if (l === this.loose) { l.cars.splice(l.cars.indexOf(c), 1); break; } c.st = 0; c.hp = TYPES_[c.style].hp; c.stop = 0; this.place(c); }
       } else if (c.near && !c.st) ram(c);
-      if (d2 > (WEAK ? 5.5e5 : 1.7e6) || i >= this.max || j >= this.max || d2 > 3600 && dx * fw.x + dz * fw.z - cam.y * fw.y < 0.3 * Math.sqrt(d2 + cam.y * cam.y) || d2 > 2500 && c.p.y - (c.y0 || 0) < 6 && !S.sees(c.p.x, c.p.z)) { if (d2 < 90000) seen.push(c); continue; } if (d2 < 90000) seen.push(c);
-      o.position.copy(c.p); if (c.st === 2) o.quaternion.copy(c.q); else if (c.y0) lie(o.quaternion, c.p.x, c.p.z, c.yaw); else o.quaternion.setFromAxisAngle(UP, c.yaw); if (c.st === 2) { D.set(0, 0.72, 0).applyQuaternion(c.q); o.position.y += 0.72 - D.y; o.position.x -= D.x; o.position.z -= D.z; } o.updateMatrix(); const n = c.style, F = d2 + cam.y * cam.y > (WEAK ? 500 : 3600) && c.st !== 2, m = this.sets[n][F ? 1 : 0], k = F ? far[n]++ : near[n]++; F ? j++ : i++; o.matrix.toArray(m.instanceMatrix.array, k * 16); m.geometry.attributes.aS.array[k] = c.st || c.brake; m.setColorAt(k, c.col); if (d2 < 10000 && c.p.y - (c.y0 || 0) < 1.5) people.shade(c.p.x, c.p.z, c.st ? 0 : c.yaw, TYPES_[c.style].w + 0.4, TYPES_[c.style].l + 0.55);
+      if (d2 > (WEAK ? 5.5e5 : 1.7e6) || i >= this.max || j >= this.max || d2 > 3600 && dx * fw.x + dz * fw.z - cam.y * fw.y < 0.3 * Math.sqrt(d2 + cam.y * cam.y) || d2 > 2500 && c.p.y - (c.y0 || 0) < 6 && !c.l.ys && !S.sees(c.p.x, c.p.z)) { if (d2 < 90000) seen.push(c); continue; } if (d2 < 90000) seen.push(c);
+      o.position.copy(c.p); if (c.st === 2) o.quaternion.copy(c.q); else if (c.l.ys) o.quaternion.setFromEuler(TILT.set(-c.up, c.yaw, 0)); else if (c.y0) lie(o.quaternion, c.p.x, c.p.z, c.yaw); else o.quaternion.setFromAxisAngle(UP, c.yaw); if (c.st === 2) { D.set(0, 0.72, 0).applyQuaternion(c.q); o.position.y += 0.72 - D.y; o.position.x -= D.x; o.position.z -= D.z; } o.updateMatrix(); const n = c.style, F = d2 + cam.y * cam.y > (WEAK ? 500 : 3600) && c.st !== 2, m = this.sets[n][F ? 1 : 0], k = F ? far[n]++ : near[n]++; F ? j++ : i++; o.matrix.toArray(m.instanceMatrix.array, k * 16); m.geometry.attributes.aS.array[k] = c.st || c.brake; m.setColorAt(k, c.col); if (d2 < 10000 && !c.l.ys && c.p.y - (c.y0 || 0) < 1.5) people.shade(c.p.x, c.p.z, c.st ? 0 : c.yaw, TYPES_[c.style].w + 0.4, TYPES_[c.style].l + 0.55);
     }
 this.sets.forEach((q, n) => q.forEach((m, F) => { const c = m.count = (F ? far : near)[n]; m.visible = c > 0; if (c) for (const a of [m.instanceMatrix, m.instanceColor, m.geometry.attributes.aS]) { a.clearUpdateRanges(); a.addUpdateRange(0, c * a.itemSize); a.needsUpdate = true; } }));
   }

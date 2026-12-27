@@ -24,7 +24,13 @@ export function lie(q, x, z, yaw) { q.setFromAxisAngle(UP, yaw); if (!H || z > h
 export function peak(x, z, r) { if (!H) return 0; let m = 0; for (let j = Math.floor((z - r - F.z) / D); j <= Math.ceil((z + r - F.z) / D); j++) for (let i = Math.floor((x - r - F.x) / D); i <= Math.ceil((x + r - F.x) / D); i++) m = Math.max(m, at(i, j)); return m; }
 
 /* Cut a flat sheet (any attributes, first the position) along the net and lift it. Triangles where the ground is flat stay as they are. */
-export function drape(g) {
+export function drape(g) { return H ? cutUp(g) : g; }
+/* The same with a net four times as wide, for hills seen from afar. */
+export function drapeFar(g) {
+  if (!H) return g; const k = Math.round(192 / D), was = [H, NX, NZ, D], n = (NX - 1) / k + 1 | 0, m = (NZ - 1) / k + 1 | 0, h = new Float32Array(n * m); for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) h[j * n + i] = H[j * k * NX + i * k];
+  H = h; NX = n; NZ = m; D *= k; const o = cutUp(g); [H, NX, NZ, D] = was; return o;
+}
+function cutUp(g) {
   if (!H) return g; g.computeBoundingBox(); const B = g.boundingBox; if (B.max.x < F.x || B.min.x > F.x + NX * D || B.max.z < F.z || B.min.z > F.z + NZ * D) return g;
   const names = Object.keys(g.attributes), A = names.map(n => g.attributes[n]), size = A.map(a => a.itemSize), W = size.reduce((a, b) => a + b, 0), I = g.index.array, out = [], idx = [], seen = new Map(), at0 = names.indexOf('position'), ox = size.slice(0, at0).reduce((a, b) => a + b, 0);
   const get = i => { const v = []; for (const a of A) for (let k = 0; k < a.itemSize; k++) v.push(a.array[i * a.itemSize + k]); return v; };

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { haze, STATIC } from './sky.js';
 import { rng } from './util.js';
-import { more, MATT } from './india-things.js';
+import { more, MATT, beach } from './india-things.js';
 import { MAP } from './place.js';
 
 const { cos, sin, PI, max } = Math, C = new THREE.Color();
@@ -34,6 +34,7 @@ const MADE = {
 };
 
 export function furnish(city, addPrism, D, CITY, hill, lie) {
+  if (CITY.india) beach(city, addPrism, D, haze);
   const OWN = CITY.india ? more({ paint, box, tube, bar }, MAP) : null, matt = OWN && haze(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, envMapIntensity: 0.4 }), 'promenade', sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=vColor.rgb*vec3(1.,.70,.40)*.16*uNight;'); });
   const X = city.sight, small = city.small, o = new THREE.Object3D();
   const mat = haze(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 }), 'things', sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', 'vec3 lit_=vColor.rgb*step(1.5,max(vColor.r,max(vColor.g,vColor.b))); diffuseColor.rgb=mix(vColor.rgb,lit_*.22,step(1.5,max(vColor.r,max(vColor.g,vColor.b))));').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=lit_*mix(.10,.62,uNight);'); });

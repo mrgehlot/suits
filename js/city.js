@@ -315,7 +315,7 @@ export class City {
     return m => tiles.get((id(m.elements[12]) + 500) * 1000 + id(m.elements[14]) + 500);
   }
   /* Picks what is drawn for an eye at e. Without a camera everything round the eye is taken, whichever way it looks. */
-  update(e, cam = null) { this.tufts(e); const w = this.sheet, x = Math.round(e.x / 500) * 500, z = Math.round(e.z / 500) * 500; if (w && (w.position.x !== x || w.position.z !== z)) { w.position.x = x; w.position.z = z; w.updateMatrix(); w.updateMatrixWorld(true); } // the sea goes along, so it never ends
+  update(e, cam = null) { this.tufts(e); ny?.town.net(e); const w = this.sheet, x = Math.round(e.x / 500) * 500, z = Math.round(e.z / 500) * 500; if (w && (w.position.x !== x || w.position.z !== z)) { w.position.x = x; w.position.z = z; w.updateMatrix(); w.updateMatrixWorld(true); } // the sea goes along, so it never ends
     this.sight.update(e, cam, this.near); }
 
   terrain() {

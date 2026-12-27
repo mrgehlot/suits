@@ -2,7 +2,7 @@
    road paint, and what people wear. Only cities with `india` in place.js use it.
      tint     gives each building the colour of its walls and roof (S.col and S.cap in newyork.js)
      WALLS    changes to the wall shader of city.js, ROAD to the street shader of newyork.js: [from, to] or [from, up to, instead]
-     ZONES    districts whose fronts have a style of their own: 1 Art Deco, 2 old stone with arches, 3 carved wood. S.zone holds it for each wall
+     ZONES    districts whose fronts have a style of their own: 1 Art Deco, 2 old stone with arches, 3 carved wood, 4 huts of brick and tin, 5 brick mills and sheds of the docks. S.zone holds it for each wall
      bazaar   the picture with eight shop interiors and thirty-two signs. All names are made up
      CROWD    clothes, skin and hair for people.js */
 import * as THREE from 'three';
@@ -19,9 +19,10 @@ const PAINT = {
 /* [style, share of the houses, no higher than, outline x, z, ...] */
 const ZONES = {
   mumbai: [[1, 0.88, 36, 330, 4250, 560, 4400, 760, 4640, 900, 4900, 980, 5650, 900, 5760, 420, 5860, 470, 5150, 430, 4700], [1, 0.8, 36, 640, 5650, 935, 5650, 950, 6300, 640, 6300],
-    [2, 0.62, 34, 1110, 4760, 1560, 4560, 1880, 4900, 1880, 6050, 1720, 6350, 1130, 6350, 1090, 5500], [2, 0.8, 30, 1880, 5100, 2320, 5050, 2320, 5800, 1880, 5900], [1, 0.35, 34, 1200, 6350, 1720, 6350, 1650, 6900, 1720, 7700, 1150, 7700], [2, 0.45, 30, 1200, 6350, 1720, 6350, 1650, 6900, 1720, 7700, 1150, 7700]],
-  ahmedabad: [[3, 0.62, 17, 130, -1250, 700, -1650, 1350, -1500, 1720, -900, 1750, -100, 1500, 700, 1000, 1150, 420, 1100, 120, 500, 60, -300]],
-}, OLD = [null, ['#e6dcc0', '#dccfae', '#e3d3b8', '#d6c59f', '#e5ddd0', '#d4bf9c', '#cfd4c8', '#dcc6b4'], ['#b0976a', '#a08457', '#8c867a', '#9a8d76', '#78756d', '#b6a079', '#9d7657', '#c0ad8b'], ['#8a6242', '#7a5234', '#a5835a', '#b99a6e', '#6f5038', '#8f9d8c', '#c2a878', '#96694a']].map(l => l && l.map(pack));
+    [2, 0.62, 34, 1110, 4760, 1560, 4560, 1880, 4900, 1880, 6050, 1720, 6350, 1130, 6350, 1090, 5500], [2, 0.8, 30, 1880, 5100, 2320, 5050, 2320, 5800, 1880, 5900], [1, 0.35, 34, 1200, 6350, 1720, 6350, 1650, 6900, 1720, 7700, 1150, 7700], [2, 0.45, 30, 1200, 6350, 1720, 6350, 1650, 6900, 1720, 7700, 1150, 7700],
+    [4, 0.9, 13, 3000, -7150, 3900, -7250, 4650, -6800, 4600, -6050, 3900, -5750, 3150, -5900, 2850, -6500], [5, 0.75, 26, 2150, 3250, 3700, 1600, 4300, -1600, 3500, -2300, 2750, -1100, 2500, 900, 2050, 2300, 1950, 3300, 1950, 4900, 2450, 4900], [5, 0.4, 24, 500, -3250, 3100, -3250, 3000, -2700, 1900, -1000, 750, -1000, 500, -1700]],
+  ahmedabad: [[3, 0.62, 17, 130, -1250, 700, -1650, 1350, -1500, 1720, -900, 1750, -100, 1500, 700, 1000, 1150, 420, 1100, 120, 500, 60, -300], [5, 0.7, 24, -420, 1250, 120, 1250, 120, 1900, -420, 1900], [5, 0.5, 20, 850, 700, 1900, 750, 1650, 1550, 850, 1500], [5, 0.4, 20, 1600, -2500, 2500, -2300, 2500, -1200, 1700, -1300]],
+}, OLD = [null, ['#e6dcc0', '#dccfae', '#e3d3b8', '#d6c59f', '#e5ddd0', '#d4bf9c', '#cfd4c8', '#dcc6b4'], ['#b0976a', '#a08457', '#8c867a', '#9a8d76', '#78756d', '#b6a079', '#9d7657', '#c0ad8b'], ['#8a6242', '#7a5234', '#a5835a', '#b99a6e', '#6f5038', '#8f9d8c', '#c2a878', '#96694a'], ['#7f8f98', '#5f86a3', '#8a6a55', '#6f9a8c', '#9a8f80', '#a4694c', '#8b9aa0', '#b0a48c'], ['#8c4a34', '#7d4330', '#97583d', '#8a5a44', '#a0705a', '#7a4a3a', '#92806c', '#84503c']].map(l => l && l.map(pack));
 const inside = (p, x, z) => { let c = false; for (let i = 3, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > z) !== (p[j + 1] > z) && x < (p[j] - p[i]) * (z - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) c = !c; return c; };
 export function tint(id, S, BLD, bx, bz) {
   S.zone = new Uint8Array(S.st.length); for (const b of BLD) { const k = S.at[b.s0]; let q = b.seed * 977.7 % 1; for (const Z of ZONES[id] || []) { if (!inside(Z, bx[k], bz[k])) continue; if (q > Z[1]) { q -= Z[1]; continue; } for (let s = b.s0; s < b.s1; s++) if (S.st[s] < 4 && S.hi[s] < Z[2] && !S.col[s]) { S.zone[s] = Z[0]; S.st[s] = 1; S.col[s] = OLD[Z[0]][b.seed * 211.3 % 1 * 8 | 0]; } break; } }
@@ -34,9 +35,9 @@ export function tint(id, S, BLD, bx, bz) {
 export const WALLS = id => (WEAK ? L => L.filter(e => !e[1].includes('float gr=inn')).map(e => e.map(t => t.replace('float mo=texture2D(uNoise,vec2(u*.17+seed*3.,v*.021+seed)).r', 'float mo=streak').replace('vec3 h=vec3(ro,0.)+rd*t;', 'vec3 h=vec3(ro,1.);').replace('if(tt.z<=min(tt.x,tt.y)) in_', 'if(true) in_'))) : L => L)([
   ['(seed>.55?surf(3.,vec2(u,v),2.45):surf(4.,vec2(u,v),6.))', 'surf(4.,vec2(u,v),6.)'],
   // the style of the district: other windows, arches, sun shades, carved beams
-  ['vec2 fr=st<.5?', 'float zn_=floor(vB.z/65536.), arc_=0.; vec2 fr=zn_>2.5?vec2(.30,.20):zn_>1.5?vec2(.27,.15):zn_>.5?vec2(.13,.27):st<.5?'],
+  ['vec2 fr=st<.5?', 'float zn_=floor(vB.z/65536.), arc_=0.; vec2 fr=zn_>4.5?vec2(.27,.12):zn_>3.5?vec2(.33,.31):zn_>2.5?vec2(.30,.20):zn_>1.5?vec2(.27,.15):zn_>.5?vec2(.13,.27):st<.5?'],
   ['float win=mix(open*e2.x*e2.y,avg,far);', /* glsl */`float win=mix(open*e2.x*e2.y,avg,far);
-          if(zn_>1.5&&zn_<2.5&&far<1.){ float hw2=.5-fr.x, r_=hw2*cw/fh, a0=abs(q.x-.5)/hw2, a1=abs(q0_.x-.5)/hw2, y0=1.-fr.y-r_, k_=fract(seed*3.7)<.4?1.35:1.; // round arches, or pointed ones
+          if((zn_>1.5&&zn_<2.5||zn_>4.5)&&far<1.){ float hw2=.5-fr.x, r_=hw2*cw/fh, a0=abs(q.x-.5)/hw2, a1=abs(q0_.x-.5)/hw2, y0=1.-fr.y-r_, k_=fract(seed*3.7)<.4?1.35:1.; // round arches, or pointed ones
             float t0=y0+r_*pow(max(1.-pow(min(a0,1.),k_*1.5),0.),k_/1.6), t1=y0+r_*pow(max(1.-pow(min(a1,1.),k_*1.5),0.),k_/1.6), m0=1.-smoothstep(t0-fw.y,t0+fw.y,q.y), m1=1.-smoothstep(t1-fw.y,t1+fw.y,q0_.y); win=mix(win*m0*m1,win,far); jamb*=m1; inShade*=m1;
             float ring=length(vec2((q0_.x-.5)*cw,max(q0_.y-y0,0.)*fh))/(hw2*cw); arc_=(1.-smoothstep(1.24,1.24+fw.x*2.,ring))*step(y0,q0_.y)*(1.-m1*step(a1,1.)); arc_=max(arc_,step(y0-.035,q0_.y)*step(q0_.y,y0)*step(1.,a1)*step(a1,1.3)); arc_*=1.-far; }`],
   // a row of shops along the ground floor, each about 3.9 m wide: open to the street, or behind a rolling shutter
@@ -49,6 +50,9 @@ export const WALLS = id => (WEAK ? L => L.filter(e => !e[1].includes('float gr=i
             if(zn_<1.5){ float tri=0.; for(float i=0.;i<3.;i++) tri=max(tri,1.-smoothstep(.011,.011+wy,abs(fv-.05-i*.055))); float mid_=smoothstep(.0,.06,hw_*.16-abs(u))*step(6.,hw_); // three thin lines on every parapet, a sun shade over the windows, a ribbed tower in the middle
               wall=mix(wall,ac,tri*n_*.8*(1.-mid_)); wall*=1.-.5*n_*(1.-smoothstep(0.,.10,.775-fv))*step(fv,.775)*(1.-mid_); wall=mix(wall,wall*1.25+.03,n_*(1.-smoothstep(.014,.014+wy,abs(fv-.79)))*(1.-mid_));
               float rb=abs(fract(u/.62+.5)-.5), fu=fwidth(u/.62); wall=mix(wall,mix(wall*1.12,ac,(1.-smoothstep(.13,.13+fu,rb))*(1.-smoothstep(.2,.6,fu))),mid_*.8); win*=1.-mid_*smoothstep(.05,.13+fu,abs(rb-.25)+.02)*.75; }
+            else if(zn_>4.5){ vec4 bk=surf(3.,vec2(u,v),2.45); wall*=mix(1.,.45+1.1*bk.r,1.-smoothstep(60.,200.,dist)); wall=mix(wall,vec3(.50,.44,.35),max(arc_*.9,n_*(1.-smoothstep(.03,.03+wy,abs(fv-.03)))*.7)); float pi_=abs(fract(u/cw)-.5); wall*=1.+.22*n_*smoothstep(.44,.45,pi_); wall=mix(wall,vec3(.11,.10,.09),.35*smoothstep(.45,.75,fbm(vec2(u*.2,v*.06)+seed*9.))); } // brick with piers, soot
+            else if(zn_>3.5){ vec2 sh=vec2(floor(u/2.3+seed*9.),floor(v/2.5)); float k_=h21(sh+seed*31.), rb=abs(fract(u/.16)-.5), rf=fwidth(u/.16); vec3 tin_=k_<.22?vec3(.13,.27,.42):k_<.38?vec3(.16,.33,.27):k_<.60?vec3(.33,.35,.36):k_<.74?vec3(.30,.15,.08):vec3(0.); // sheets of tin over brick and plaster
+              if(k_<.74){ float ru=smoothstep(.5,.75,fbm(vec2(u*.8,v*.5)+seed*13.)); tin_=mix(tin_,vec3(.22,.10,.05),ru*.7)*(1.-.3*(1.-smoothstep(.1,.35,rb))*(1.-smoothstep(.25,.7,rf))); wall=mix(wall,tin_,.9); vec2 jq=abs(fract(vec2(u/2.3+seed*9.,v/2.5))-.5); wall*=1.-.35*n_*max(smoothstep(.47,.485,jq.x),smoothstep(.47,.485,jq.y)); } else { vec4 bk=surf(3.,vec2(u,v),2.45); wall=mix(wall,vec3(.36,.17,.10),step(.87,k_))*mix(1.,.45+1.1*bk.r,1.-smoothstep(40.,130.,dist)); } }
             else if(zn_<2.5){ float row=floor(v/.42), cx=u/.85+.5*mod(row,2.), jl=max(1.-smoothstep(.02,.02+fwidth(v/.42),abs(fract(v/.42+.5)-.5)),1.-smoothstep(.012,.012+fwidth(u/.85),abs(fract(cx)-.5))), jn=1.-smoothstep(.15,.6,fwidth(v/.42)); // cut stone in courses, pale trim at arches and floors
               wall*=mix(1.,(.82+.36*h21(vec2(floor(cx),row)+seed))*(1.-.4*jl),jn); vec3 trim=fract(seed*17.)<.6?vec3(.56,.50,.40):vec3(.38,.20,.13); float vs=mix(1.,step(.5,fract(atan(q0_.y-.62,q0_.x-.5)*3.5)),.35*(1.-far)); wall=mix(wall,trim*vs,arc_); wall=mix(wall,trim,n_*(1.-smoothstep(.035,.035+wy,abs(fv-.03)))*.85); wall=mix(wall,trim,step(vH-.9,v)*.7); }
             else { float up=step(3.6,v), pl=abs(fract(u/.28)-.5), bm=1.-smoothstep(.05,.05+wy,abs(fv-.04)), post=1.-smoothstep(.035,.035+fw.x,abs(fract(u/cw)-.5+.5*step(.5,fract(u/cw))-.0*u)); vec3 wood=mix(vec3(.13,.065,.035),vec3(.25,.14,.075),fbm(vec2(u*3.,v*.6)+seed*20.)); // timber beams with carved bosses, posts between the windows, planks above
@@ -79,7 +83,7 @@ export const WALLS = id => (WEAK ? L => L.filter(e => !e[1].includes('float gr=i
 /* One white broken line in the middle instead of two yellow ones, kerbs in black and yellow along the wide roads, and dust at the sides. */
 export const ROAD = [
   ['float y=thin(abs(a)-.16,.13,px); lc=mix(lc,vec3(.58,.42,.10),step(abs(a),.8)); line=max(line,y);', 'line=max(line,thin(a,.15,px)*mix(smoothstep(-.02,.02,abs(fract(s/6.)-.5)-.22),.5,smoothstep(1.5,5.,px))*step(4.5,hw));'],
-  ['c=mix(c,vec3(.42,.41,.39)*(.8+.3*ta.r),kb);', 'c=mix(c,vec3(.30,.245,.175)*(.7+.6*n2),(1.-smoothstep(.2,1.7+n2,b))*.55*smoothstep(.3,.65,n)); vec3 kc=vec3(.42,.41,.39); if(kind<1.5||hw>6.5) kc=mix(vec3(.035),fract(floor(w.x*.004)*.37)<.5?vec3(.62,.44,.05):vec3(.62),mix(smoothstep(-.04-px,.04+px,abs(fract(s/1.6)-.5)-.25),.5,smoothstep(.4,1.2,px)))*(.6+.5*n2); c=mix(c,kc*(.8+.3*ta.r),kb);'],
+  ['c=mix(c,vec3(.42,.41,.39)*(.8+.3*ta.r),kb);', 'c=mix(c,vec3(.30,.245,.175)*(.7+.6*n2),(1.-smoothstep(.2,1.7+n2,b))*.55*smoothstep(.3,.65,n)*run); vec3 kc=vec3(.42,.41,.39); if(kind<1.5||hw>6.5) kc=mix(vec3(.035),fract(floor(w.x*.004)*.37)<.5?vec3(.62,.44,.05):vec3(.62),mix(smoothstep(-.04-px,.04+px,abs(fract(s/1.6)-.5)-.25),.5,smoothstep(.4,1.2,px)))*(.6+.5*n2); c=mix(c,kc*(.8+.3*ta.r),kb);'],
 ];
 /* Changes a shader text; says so in the console when a place is missing. */
 export function alter(f, list) {
