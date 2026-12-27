@@ -21,7 +21,7 @@ export class Rival {
   }
   /* Three long blades each side, folded along the back in flight and thrown wide open before it strikes. */
   blades() {
-    const s = this.s, J = s.J, M = haze(new THREE.MeshStandardMaterial({ color: '#ded2ba', roughness: 0.55, metalness: 0.05 }), 'plain'), D = haze(new THREE.MeshStandardMaterial({ color: '#1a1720', roughness: 0.45, metalness: 0.8 }), 'plain'), E = s.mats.glow; this.wings = [];
+    const s = this.s, J = s.J, M = haze(new THREE.MeshStandardMaterial({ color: '#ded2ba', roughness: 0.55, metalness: 0.05 }), 'mover'), D = haze(new THREE.MeshStandardMaterial({ color: '#1a1720', roughness: 0.45, metalness: 0.8 }), 'mover'), E = s.mats.glow; this.wings = [];
     const cut = (l, w, t) => { const h = new THREE.Shape(); h.moveTo(0, -w * 0.5); h.lineTo(l * 0.62, -w * 0.62); h.lineTo(l, w * 0.55); h.lineTo(l * 0.55, w * 0.42); h.lineTo(0, w * 0.5); h.closePath(); return new THREE.ExtrudeGeometry(h, { depth: t, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.01, bevelSegments: 2 }).translate(0, 0, -t / 2); };
     for (const k of [-1, 1]) { const w = new THREE.Group(); w.position.set(k * 0.1, 0.26, -0.17); J.chest.add(w); w.add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.2, 14), D)); const fan = [];
       for (let i = 0; i < 3; i++) { const b = new THREE.Group(), l = [0.98, 0.84, 0.66][i]; b.add(new THREE.Mesh(cut(l, 0.15 - i * 0.02, 0.016), M), new THREE.Mesh(cut(l * 0.42, 0.105 - i * 0.012, 0.034), D)); const e = new THREE.Mesh(new THREE.BoxGeometry(l * 0.6, 0.016, 0.05), E); e.position.set(l * 0.36, -0.045 + i * 0.005, 0); e.rotation.z = -0.03; b.add(e); b.position.y = 0.06 - i * 0.07; w.add(b); fan.push(b); }

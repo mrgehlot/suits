@@ -1,4 +1,4 @@
-/* Breakwater, the giant machine. It wades out of the bay on four legs and walks into the city, through whatever stands in its way.
+/* Breakwater, the giant machine. It wades out of the water on four legs and walks into the city, through whatever stands in its way.
    Its guns, missile rack, head and legs can be shot off in any order. With two legs gone it falls. Then the three armour shells
    on its back can be torn off, and under them is the core. */
 import * as THREE from 'three';
@@ -6,9 +6,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { V, R, cast, surface, SEA, clamp, damp, smooth } from './boss.js';
 import { haze, U, STATIC, MIRROR } from './sky.js';
 import { height } from './city.js';
+import { CITY } from './place.js';
 
 const UP = V(0, 1, 0), a0 = V(), a1 = V(), a2 = V(), a3 = V(), q0 = new THREE.Quaternion(), m0 = new THREE.Matrix4(), m1 = new THREE.Matrix4(), C = h => new THREE.Color(h);
-const STAND = 74, THIGH = 32, SHIN = 80, PACE = 8, STOP = 640, LANE = 55;
+const STAND = 74, THIGH = 32, SHIN = 80, PACE = 8, WAY = CITY.giant;
 const RUST = { c: C('#8a3c20'), k: [0.25, 0.62, 0] }, DARK = { c: C('#23282b'), k: [0.75, 0.5, 0] }, STEEL = { c: C('#737a7c'), k: [0.9, 0.42, 0] }, CREAM = { c: C('#c9b994'), k: [0.1, 0.7, 0] }, BLACK = { c: C('#0c0e0f'), k: [0.3, 0.8, 0] }, AMBER = { c: C('#ff9a2a'), k: [0, 0.5, 5] }, WARM = { c: C('#ffd9a0'), k: [0, 0.5, 2.2] }, RED = { c: C('#ff3a14'), k: [0, 0.5, 6] };
 /* what has to be shot at: hit points, how far round its middle a shot counts */
 const HP = { gun: 520, rack: 520, head: 700, leg: 900, shell: 620, core: 2400 };
@@ -28,11 +29,11 @@ class Bin {
 }
 /* One surface for the whole machine: painted plates with seams, rust that runs down from them, soot where it is damaged, lamps.
    The city's building shadows are left out, since the map they come from also holds the machine's own shadow on the streets. */
-const look = () => ({ uDmg: { value: 0 }, uLamp: { value: 1 }, uFlash: { value: 0 } });
+const look = () => ({ uDmg: { value: 0 }, uLamp: { value: 1 }, uHurt: { value: 0 } });
 const metal = u => haze(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, side: THREE.DoubleSide }), 'giant', sh => {
   Object.assign(sh.uniforms, u);
   sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aK; varying vec3 vK,vLp,vLn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvK=aK; vLp=position; vLn=normal;');
-  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vK,vLp,vLn; uniform float uDmg,uLamp,uFlash; float gR,gM; vec3 gE;')
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vK,vLp,vLn; uniform float uDmg,uLamp,uHurt; float gR,gM; vec3 gE;')
     .replace('#include <color_fragment>', `#include <color_fragment>
       { vec3 an=abs(vLn); vec2 q=an.x>an.y&&an.x>an.z?vLp.zy:an.y>an.z?vLp.xz:vLp.xy; float px=max(length(fwidth(q)),1e-3), lamp=step(.5,vK.z);
         vec2 S=vec2(9.6,6.4), g=q/S+.37; vec2 ce=floor(g), f=fract(g); float cut=h21(ce+1.3); vec2 S2=S; if(cut<.34){ S2.x*=.5; f.x=fract(f.x*2.); ce.x+=.5*step(.5,fract(g.x)); } else if(cut<.6){ S2.y*=.5; f.y=fract(f.y*2.); ce.y+=.5*step(.5,fract(g.y)); }
@@ -42,7 +43,7 @@ const metal = u => haze(new THREE.MeshStandardMaterial({ vertexColors: true, rou
         vec3 c=diffuseColor.rgb; c*=1.+(id-.5)*.34*(1.-far*.5); c*=.82+.36*fbm(q*.045+9.); c=mix(c,vec3(dot(c,vec3(.35)))*vec3(1.05,1.,.92),.22*smoothstep(.35,.7,n)); float rust=smoothstep(.47,.68,run*.62+n*.42)*(1.-lamp); c=mix(c,vec3(.13,.062,.034)*(.7+.8*fine),rust*.75);
         float chip=smoothstep(.60,.66,fine*.55+seam*.10+n*.32)*(1.-far)*(1.-lamp); c=mix(c,vec3(.30,.30,.29),chip*.8); c*=1.-seam*.6; c*=1.+rivet*.5; float drip=smoothstep(.45,.8,run)*(1.-smoothstep(0.,3.5,e.y))*(1.-far); c*=1.-.45*drip*(1.-lamp);
         float burn=smoothstep(1.02-uDmg*.95,1.2-uDmg*.75,n*.7+fine*.45); c=mix(c,vec3(.018,.016,.015),burn*(1.-lamp)); float ember=burn*smoothstep(.60,.72,fbm(q*.5+uTime*.03))*step(.05,uDmg)*(1.-lamp);
-        gR=clamp(vK.y+rust*.3+burn*.3+(fine-.5)*.25-chip*.2,.2,1.); gM=mix(vK.x*(1.-rust)*(1.-burn),.9,chip*.8); gE=diffuseColor.rgb*vK.z*uLamp+vec3(2.6,.62,.10)*ember*uDmg*uLamp+vec3(1.,.55,.25)*uFlash*.5; diffuseColor.rgb=mix(c,vec3(.02),lamp); }`)
+        gR=clamp(vK.y+rust*.3+burn*.3+(fine-.5)*.25-chip*.2,.2,1.); gM=mix(vK.x*(1.-rust)*(1.-burn),.9,chip*.8); gE=diffuseColor.rgb*vK.z*uLamp+vec3(2.6,.62,.10)*ember*uDmg*uLamp+vec3(1.,.55,.25)*uHurt*.5; diffuseColor.rgb=mix(c,vec3(.02),lamp); }`)
     .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=gR;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor=gM;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=gE;')
     .replace('directLight.color *= citySun();', 'directLight.color *= 1.;');
 });
@@ -110,12 +111,12 @@ export class Giant {
   /* ---------- the fight ---------- */
   begin() {
     const { G } = this.F; for (const t of this.tops) t.o.visible = true; this.tops = []; this.down = 0; this.dead = 0; this.ventCd = 3; this.vy = 0; this.t = 0; this.intro = true; this.state = 'walk'; this.speed = 0; this.tilt = V(); this.tiltTo = V(); this.pulse = null; this.eye = { s: 'wait', t: 0, cd: 7 }; this.rackN = 0; this.rackCd = 9; this.pulseCd = 5; this.stepT = 0; this.shadowT = 0; this.crushT = 0; this.lamp = 1; this.burnT = 0; this.over = false; this.waveT = 9; this.big = [];
-    this.root.position.set(LANE, 0, 1430); this.root.rotation.set(0, Math.PI, 0); this.root.visible = true; this.cage.visible = this.coreMesh.visible = true; for (const u of [this.hu, this.cu, ...Object.values(this.parts).map(p => p.u), ...this.legs.flatMap(l => [l.u, l.tu, l.su])]) { u.uDmg.value = u.uFlash.value = 0; u.uLamp.value = 1; }
-    const F = this.F, make = (P, name, r, hp, o = {}) => { P.gone = false; P.hp = hp; P.name = name; P.d = F.target(name, r, hp, { quiet: true, hurt: () => { P.u.uFlash.value = 0.5; this.awake = 9; }, ...o }); return P; };
+    this.gone = 0; this.root.position.set(WAY.x, 0, WAY.z); this.root.rotation.set(0, Math.atan2(WAY.dx, WAY.dz), 0); this.root.visible = true; this.cage.visible = this.coreMesh.visible = true; for (const u of [this.hu, this.cu, ...Object.values(this.parts).map(p => p.u), ...this.legs.flatMap(l => [l.u, l.tu, l.su])]) { u.uDmg.value = u.uHurt.value = 0; u.uLamp.value = 1; }
+    const F = this.F, make = (P, name, r, hp, o = {}) => { P.gone = false; P.hp = hp; P.name = name; P.d = F.target(name, r, hp, { quiet: true, hurt: () => { P.u.uHurt.value = 0.5; this.awake = 9; }, ...o }); return P; };
     for (const P of Object.values(this.parts)) { P.par.add(P.o); P.o.position.copy(P.at); P.o.quaternion.copy(P.q); P.o.scale.setScalar(1); if (P.shell) { make(P, P.name, P.r, HP.shell, { hidden: true, guard: () => this.down > 1 ? 1 : (this.clang(P.d.p), 0), gone: () => this.off(P, 40) }); } else make(P, P.name, P.r, P.id === 'head' ? HP.head : P.id === 'rack' ? HP.rack : HP.gun, { gone: () => this.off(P, 40) }); if (P.top) P.top.rotation.set(0, 0, 0); }
     for (const L of this.legs) { this.root.add(L.shin); L.shin.visible = L.kn.visible = true; make(L, 'Knee', 6.6, HP.leg, { gone: () => this.breakLeg(L) }); L.k = 1; this.home(L, L.foot); L.foot.y = height(L.foot.x, L.foot.z); L.kn.scale.setScalar(1); }
     this.core = { u: this.cu, o: this.heart, mid: V(), r: 6.5 }; make(this.core, 'Core', 6.5, HP.core, { hidden: true, guard: () => this.naked() ? 1 : 0, gone: () => this.finale() });
-    this.root.position.y = this.stand(); this.pose(0); F.sfx.far('collapse', 500, { v: 1.4, r: 0.55, reach: 2400 }); F.note(F.touch ? 'Breakwater is coming out of the bay. Break two of its legs: aim for the lit knees.' : 'Breakwater is coming out of the bay. Break two of its legs: aim for the lit knees.', 6);
+    this.root.position.y = this.stand(); this.pose(0); F.sfx.far('collapse', 500, { v: 1.4, r: 0.55, reach: 2400 }); F.note(F.touch ? `Breakwater is coming out of the ${CITY.water}. Break two of its legs: aim for the lit knees.` : `Breakwater is coming out of the ${CITY.water}. Break two of its legs: aim for the lit knees.`, 6);
   }
   end() { this.root.visible = false; for (const t of this.tops || []) { this.root.add(t.o); } this.tops = []; for (const m of this.eyeBeam || []) m.visible = false; }
   calm() { this.eye = { s: 'wait', t: 0, cd: 6 }; this.pulse = null; for (const m of this.eyeBeam) m.visible = false; }
@@ -156,10 +157,10 @@ export class Giant {
   spawn(n) { const { war } = this.F.G; for (let i = 0; i < n; i++) { const d = war.spawn('mite', this.root.position); d.p.set(this.root.position.x + R() * 40, this.root.position.y + 34 + i * 5, this.root.position.z + R() * 40); d.boss = true; } }
 
   /* ---------- walking ---------- */
-  home(L, out, ahead = 0) { out.copy(L.home).applyAxisAngle(UP, this.root.rotation.y); out.x += this.root.position.x; out.z += this.root.position.z - ahead; if (Math.abs(out.z - 605) < 15) out.z = 605 + (out.z > 605 ? 15 : -15); return out; } // the overhead railway runs there
+  home(L, out, ahead = 0) { out.copy(L.home).applyAxisAngle(UP, this.root.rotation.y); out.x += this.root.position.x + WAY.dx * ahead; out.z += this.root.position.z + WAY.dz * ahead; return out; }
   stand() { const g = this.legs.filter(l => !l.gone); return g.reduce((a, l) => a + (l.k < 1 ? Math.min(l.from.y, l.to.y) : l.foot.y), 0) / Math.max(1, g.length) + STAND; }
   walk(dt) {
-    const p = this.root.position, G = this.F.G, n = this.legs.filter(l => !l.gone).length, go = !this.down && p.z > STOP && !this.dead ? PACE * (n < 4 ? 0.55 : 1) : 0; this.speed += (go - this.speed) * damp(0.8, dt); p.z -= this.speed * dt; const T = n < 4 ? 1.7 : 1.45;
+    const p = this.root.position, G = this.F.G, n = this.legs.filter(l => !l.gone).length, go = !this.down && this.gone < WAY.go && !this.dead ? PACE * (n < 4 ? 0.55 : 1) : 0; this.speed += (go - this.speed) * damp(0.8, dt); p.x += WAY.dx * this.speed * dt; p.z += WAY.dz * this.speed * dt; this.gone += this.speed * dt; const T = n < 4 ? 1.7 : 1.45;
     if (!this.down) { this.stepT -= dt; if (this.stepT <= 0) { let best = null, far = 5; for (const L of this.legs) { if (L.gone || L.k < 1) continue; const e = this.home(L, a0).setY(L.foot.y).distanceTo(L.foot); if (e > far) { far = e; best = L; } } if (best) { const L = best; L.k = 0; L.from.copy(L.foot); this.home(L, L.to, this.speed * T * 1.9); L.to.y = Math.max(-58, height(L.to.x, L.to.z)); this.stepT = T * 0.86; } } }
     for (const L of this.legs) if (!L.gone && L.k < 1) { const was = L.k; L.k = Math.min(1, L.k + dt / T); const e = smooth(0, 1, L.k); L.foot.lerpVectors(L.from, L.to, e); L.foot.y += Math.sin(Math.PI * L.k ** 0.85) * 21; if (this.down) L.foot.y = Math.max(L.to.y, L.foot.y); if (L.k > 0.25 && was <= 0.25 || L.k > 0.6 && was <= 0.6) this.crush(a2.copy(L.foot).setY(L.foot.y + 20), 6); if (L.k >= 1) this.stomp(L); }
     if (!this.down) p.y += (this.stand() + Math.sin(this.t * 1.1) * 0.5 - p.y) * damp(1.1, dt); else if (this.down === 1) this.falling(dt); this.tilt.lerp(this.tiltTo, damp(this.down ? 3 : 1.6, dt)); const sway = this.speed / PACE; this.root.rotation.x = this.tilt.x + Math.sin(this.t * 0.9) * 0.008 * sway; this.root.rotation.z = this.tilt.z + Math.sin(this.t * 1.08 + 1) * 0.014 * sway;
@@ -236,9 +237,9 @@ export class Giant {
   update(dt) {
     const { G } = this.F, { me, fx, camera, sky } = G; this.t += dt; this.lastDt = dt; const L = this.root.position.distanceTo(me.p); if (this.intro && (L < 700 || this.t > 25)) this.intro = false; this.walk(dt); this.pose(); this.topple(dt); this.glow = undefined; if (this.dead) this.dying(dt); else this.arms(dt, L); if (this.dead < 3) this.bump();
     const beat = this.naked() ? 0.75 + 0.35 * Math.sin(this.t * 7) : 0.55 + 0.1 * Math.sin(this.t * 2); this.cu.uLamp.value = this.glow ?? beat; this.hu.uLamp.value = this.lamp; this.coreMesh.rotation.y += dt * 0.5;
-    for (const P of this.all()) { P.u.uFlash.value *= Math.exp(-9 * dt); if (P.gone) continue; const k = 1 - P.d.hp / P.d.max; if (P !== this.core) P.u.uDmg.value = k * 0.55; if (k > 0.45 && Math.random() < dt * 9 * k) { const p = P.d.p; fx.smoke.emit(p.x + R() * 4, p.y + 2, p.z + R() * 4, 1 + R(), 4 + Math.random() * 3, R(), 2.6, 1.3, 6, 0.08, 0.075, 0.07, 0.5, 0.4, -0.5); if (Math.random() < 0.4) fx.spark(p, UP, '#ffb45e', 5, 10); } if (!this.dead && P !== this.core && !P.shell && P.id === undefined) P.u.uLamp.value = 0.8 + 0.35 * Math.sin(this.t * 5 + P.i); }
+    for (const P of this.all()) { P.u.uHurt.value *= Math.exp(-9 * dt); if (P.gone) continue; const k = 1 - P.d.hp / P.d.max; if (P !== this.core) P.u.uDmg.value = k * 0.55; if (k > 0.45 && Math.random() < dt * 9 * k) { const p = P.d.p; fx.smoke.emit(p.x + R() * 4, p.y + 2, p.z + R() * 4, 1 + R(), 4 + Math.random() * 3, R(), 2.6, 1.3, 6, 0.08, 0.075, 0.07, 0.5, 0.4, -0.5); if (Math.random() < 0.4) fx.spark(p, UP, '#ffb45e', 5, 10); } if (!this.dead && P !== this.core && !P.shell && P.id === undefined) P.u.uLamp.value = 0.8 + 0.35 * Math.sin(this.t * 5 + P.i); }
     if (!this.dead && this.root.visible) for (const s of [-1, 1]) if (Math.random() < dt * 11) { const p = this.root.localToWorld(a0.set(s * 9, 26, -21)); fx.smoke.emit(p.x, p.y, p.z, 2 + R() * 2, 7 + Math.random() * 3, 1 + R() * 2, 3.8, 1.8, 9, 0.13, 0.125, 0.12, 0.42, 0.35, -0.4); }
-    if (this.root.position.y < 62 && !this.down && this.speed > 1 && this.root.position.z > 1190 && Math.random() < dt * 9) this.F.splash(a0.set(this.root.position.x + R() * 60, SEA, this.root.position.z - 30 + R() * 50), 9);
+    if (this.root.position.y < 62 && !this.down && this.speed > 1 && Math.random() < dt * 9) { a0.set(R() * 60, 0, 30 + R() * 50).applyAxisAngle(UP, this.root.rotation.y).add(this.root.position).setY(SEA); if (surface(a0.x, a0.z) <= SEA + 0.01) this.F.splash(a0, 9); }
     // its shadow on the streets: the near shadow map is drawn again a few times a second while it is close enough to matter
     this.shadowT -= dt; if (this.shadowT <= 0 && !this.over && L < 480) { this.shadowT = this.speed > 0.5 || this.down === 1 || this.tops.some(t => !t.done) ? (this.F.touch ? 0.5 : 0.25) : 2; sky.mid.at.set(1e9, 0, 0); }
     void camera;

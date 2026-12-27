@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { U, haze } from './sky.js';
+import { CITY } from './place.js';
 import { GLSL_NOISE, loft } from './util.js';
 import { crowdBody, crowdMaterial } from './people.js';
 
@@ -45,7 +46,7 @@ export function helicopter() {
   const t = new Gear(); for (let i = 0; i < 2; i++) t.box(S.dark, 0.03, 1.75, 0.12, 0, 0, 0, 0, 0, i * HP); const tail = t.mesh(); tail.position.set(0.2, 1.95, -7.55); o.add(tail); o.userData = { main, tail }; o.traverse(q => { q.frustumCulled = false; }); return o;
 }
 /* The rescue ship out in the bay, bow towards +z. The landing deck is behind the bridge: middle PAD, waterline at 0. */
-export const SHIP = { x: 250, z: 1800, yaw: HP, pad: 9.2, along: -26, r: 11 };
+export const SHIP = { ...(CITY.ship || { x: 0, z: 0 }), yaw: HP, pad: 9.2, along: -26, r: 11 };
 export function ship() {
   const g = new Gear(); g.hull(S.white, [[-46, 8.5, 7, 4], [-30, 9.6, 7, 5], [5, 9.8, 7, 5], [28, 8.2, 7.6, 5], [42, 4.4, 8.6, 5], [50, 0.5, 9.6, 3]], 9, 44, 26); g.hull(S.deck, [[-45.6, 8.1, 0.1, 0.3, 7.0], [-30, 9.2, 0.1, 0.3, 7.0], [5, 9.4, 0.1, 0.3, 7.02], [28, 7.8, 0.1, 0.3, 7.62], [42, 4.0, 0.1, 0.3, 8.62], [47, 1.6, 0.1, 0.3, 9.1]], 12, 24, 20); for (const s of [-1, 1]) { const L = [[-45.6, 8.2, 7], [-43, 8.7, 7], [28, 8.0, 7.6], [35, 6.4, 8.05], [42, 4.2, 8.6], [47, 1.8, 9.15]]; for (let i = 0; i < 5; i++) { if (i === 1) continue; for (const h of [0.5, 1]) g.bar(S.white, [s * L[i][1], L[i][2] + h, L[i][0]], [s * L[i + 1][1], L[i + 1][2] + h, L[i + 1][0]], 0.045, 5); g.bar(S.white, [s * L[i][1], L[i][2], L[i][0]], [s * L[i][1], L[i][2] + 1, L[i][0]], 0.05, 5); } g.bar(S.white, [s * 8.9, 7.9, 18], [s * 8.0, 8.6, 28], 0.045, 5); }; g.hull(S.orange, [[-46.1, 8.62, 2.2, 0.2], [-30, 9.72, 2.2, 0.2], [5, 9.92, 2.2, 0.2], [28, 8.35, 2.2, 0.2], [42, 4.6, 2.2, 0.2], [48.4, 1.0, 2.2, 0.2]], 9, 44, 20);
   g.box(S.deck, 23, 0.8, 26, 0, 8.8, -29.5); g.add(S.mark, new THREE.RingGeometry(9.2, 9.8, 56).rotateX(-HP).translate(0, 9.215, -26)); for (const s of [-1, 1]) g.box(S.mark, 0.8, 0.02, 6, s * 2, 9.215, -26); g.box(S.mark, 3.4, 0.02, 0.8, 0, 9.215, -26); for (let i = 0; i < 24; i++) { const a = i / 24 * 6.283; g.box(S.lamp, 0.22, 0.14, 0.22, Math.cos(a) * 10.4, 9.26, -26 + Math.sin(a) * 10.4); }

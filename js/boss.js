@@ -2,15 +2,16 @@
    throws at the player, broken-off pieces, losing and winning. The two bosses are in rival.js and giant.js.
    Everything the player can hit is a target in war.drones, so every weapon, lock and marker works on it. */
 import * as THREE from 'three';
-import { haze } from './sky.js';
+import { haze, moving } from './sky.js';
 import { clamp, damp, smooth } from './util.js';
 import { cast, collide, surface, SEA } from './city.js';
+import { CITY } from './place.js';
 
 export const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 export const R = () => Math.random() - 0.5;
 export const BOSSES = {
   goshawk: { name: 'Goshawk', kind: 'Rival suit', text: 'A rival suit that dodges your shots and chases you at any speed. Slip past its rush and it hangs open for a moment.', pay: 700, load: () => import('./rival.js').then(m => m.Rival) },
-  breakwater: { name: 'Breakwater', kind: 'Giant machine', text: 'A walking machine as tall as a tower. Break two legs to bring it down, tear off its armour and hit the core.', pay: 900, load: () => import('./giant.js').then(m => m.Giant) },
+  ...(CITY.giant && { breakwater: { name: 'Breakwater', kind: 'Giant machine', text: 'A walking machine as tall as a tower. Break two legs to bring it down, tear off its armour and hit the core.', pay: 900, load: () => import('./giant.js').then(m => m.Giant) } }),
 };
 const T0 = V(), T1 = V(), T2 = V(), Q0 = new THREE.Quaternion(), AMBER = new THREE.Color('#ffae4a');
 
@@ -18,8 +19,8 @@ class BossFight {
   constructor(kit) {
     this.kit = kit; this.G = kit.G; for (const k of ['sfx', 'note', 'calm', 'touch', 'SUITS']) this[k] = kit[k]; this.data = kit.data('boss', { pick: 'goshawk', best: {} });
     this.made = {}; this.on = false; this.b = null; this.darts = []; this.shells = []; this.falls = []; this.warnT = 0; this.warnText = ''; this.time = 0;
-    const cone = new THREE.CapsuleGeometry(0.2, 1.7, 4, 10).rotateX(Math.PI / 2), hot = new THREE.MeshBasicMaterial({ toneMapped: false });
-    this.dm = new THREE.InstancedMesh(cone, haze(new THREE.MeshStandardMaterial({ color: '#c8ccc8', roughness: 0.4, metalness: 0.5 }), 'plain'), 24); this.sm = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 10), hot, 24);
+    const cone = new THREE.CapsuleGeometry(0.2, 1.7, 4, 10).rotateX(Math.PI / 2), hot = moving(new THREE.MeshBasicMaterial({ toneMapped: false }));
+    this.dm = new THREE.InstancedMesh(cone, haze(new THREE.MeshStandardMaterial({ color: '#c8ccc8', roughness: 0.4, metalness: 0.5 }), 'mover'), 24); this.sm = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 10), hot, 24);
     this.sm.setColorAt(0, AMBER); for (const m of [this.dm, this.sm]) { m.count = 0; m.frustumCulled = false; kit.scene.add(m); }
     /* A boss can be solid between the places that can be hit: shots stop there and do nothing. */
     const ray = kit.war.ray.bind(kit.war), wall = { name: 'Armour', dead: false, hp: 1, max: 1, r: 0, p: V(), v: V(), hidden: true, guard: () => { this.b?.clang?.(wall.p); return 0; } };

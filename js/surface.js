@@ -5,6 +5,8 @@
 import * as THREE from 'three';
 import { rng, clamp, smooth, lerp } from './util.js';
 import { U } from './sky.js';
+import { CITY, MAP } from './place.js';
+import { bazaar } from './look-india.js';
 
 export const LAYER = { asphalt: 0, paving: 1, grass: 2, brick: 3, plaster: 4, roof: 5, stone: 6, bark: 7 };
 const N = 512;
@@ -29,7 +31,7 @@ const MAKE = [
   () => { const b = bond(4, 8, 0.012, 0.024), n = cloud(8, 5, 5), s = cloud(3, 3, 8), g = cells(9, 77); return [1.7, (x, y) => { const [e, id] = b(x, y), k = n(x, y), q = g(x, y), gum = q[2] > 0.62 ? 1 - smooth(0.045, 0.06, q[0]) : 0; return [e * 0.6 + k * 0.35, (0.38 + id * 0.12 + (k - 0.5) * 0.3 + (s(x, y) - 0.5) * 0.22) * (0.5 + 0.5 * e) - gum * 0.1, 0.86 - 0.1 * id]; }]; },
   null, // grass is painted blade by blade below
   () => { const b = bond(10, 32, 0.035, 0.1), n = cloud(32, 4, 9), s = cloud(4, 3, 19); return [1.9, (x, y) => { const [e, id] = b(x, y), k = n(x, y); return [e * 0.8 + k * 0.4, lerp(0.62 + (k - 0.5) * 0.2, 0.3 + id * 0.3 + (k - 0.5) * 0.25, e) + (s(x, y) - 0.5) * 0.14, 0.9]; }]; },
-  () => { const n = cloud(16, 5, 13), s = cloud(3, 4, 23), pit = cells(46, 41), st = cloud(24, 2, 51); return [1.3, (x, y) => { const k = n(x, y), p = pit(x, y), hole = p[2] > 0.72 ? 1 - smooth(0.05, 0.14, p[0]) : 0; return [k * 0.55 - hole * 0.45, 0.5 + (k - 0.5) * 0.18 + (s(x, y) - 0.5) * 0.34 + (st(x, (y >> 4) + 7) - 0.5) * 0.12 - hole * 0.12, 0.84 + (k - 0.5) * 0.2]; }]; },
+  () => { const n = cloud(16, 5, 13), s = cloud(3, 4, 23), pit = cells(46, 41), st = cloud(24, 2, 51); return [1.3, (x, y) => { const k = n(x, y), p = pit(x, y), hole = p[2] > 0.72 && !CITY.india ? 1 - smooth(0.05, 0.14, p[0]) : 0; return [k * 0.55 - hole * 0.45, 0.5 + (k - 0.5) * 0.18 + (s(x, y) - 0.5) * 0.34 + (st(x, (y >> 4) + 7) - 0.5) * 0.12 - hole * 0.12, 0.84 + (k - 0.5) * 0.2]; }]; },
   () => { const p = cells(92, 61), n = cloud(4, 5, 63); return [2.2, (x, y) => { const q = p(x, y), k = n(x, y), seam = y % 256 < 5 ? 1 : 0, wet = smooth(0.6, 0.68, k); return [(0.6 - q[0]) * (1 - seam) * (1 - wet * 0.8) + seam * 0.4, 0.34 + q[2] * 0.28 + (k - 0.5) * 0.3 - seam * 0.12 - wet * 0.14, 0.95 - wet * 0.5]; }]; },
   () => { const b = bond(4, 8, 0.014, 0.028), n = cloud(16, 5, 71), s = cloud(4, 3, 73); return [1.9, (x, y) => { const [e, id] = b(x, y), k = n(x, y); return [e * 0.9 + k * 0.5, (0.42 + id * 0.12 + (k - 0.5) * 0.28 + (s(x, y) - 0.5) * 0.2) * (0.55 + 0.45 * e), 0.84]; }]; },
   () => { const n = cloud(16, 4, 81), c = cells(12, 83); return [3, (x, y) => { const k = n((x * 3) % N, y), q = c((x * 2 + ((k - 0.5) * 60 | 0) + N) % N, (y >> 1)), g = smooth(0.02, 0.3, q[1] - q[0]); return [g + k * 0.3, 0.2 + g * 0.3 + k * 0.2, 0.95]; }]; },
@@ -45,7 +47,7 @@ export async function makeSurfaces(renderer, rest = async () => {}) {
     await rest();
   }
   const t = new THREE.DataArrayTexture(D, N, N, MAKE.length); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true; t.onUpdate = () => { t.image.data = null; t.onUpdate = null; }; U.uSurf.value = t;
-  U.uLeaf.value = leaves(renderer); U.uShop.value = shops(); await rest();
+  U.uLeaf.value = leaves(renderer); U.uShop.value = CITY.india ? bazaar(MAP) : shops(); await rest();
 }
 
 /* Four sprigs of leaves in one picture. The smaller copies are made here, each keeping the same share of leaf to gap, so crowns do not thin out far away. */

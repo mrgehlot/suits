@@ -68,7 +68,7 @@ export class Post {
         c+=texture2D(tGlow,vUv).rgb*.42; gl_FragColor=vec4(c,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
-        c=gl_FragColor.rgb*(1.-r*.55); c=mix(c,vec3(.75,.06,.10),uHurt*smoothstep(.12,.5,r)*.7); c+=(fract(o+uTime*7.13)-.5)*.007; gl_FragColor=vec4(c,1.); }`);
+        c=gl_FragColor.rgb*(1.-r*.30); c=max(mix(vec3(dot(c,vec3(.25,.65,.10))),c,1.16),0.); c=mix(c,c*c*(3.-2.*c),.32); /* a little more colour and contrast, like a graded film */ c=mix(c,vec3(.75,.06,.10),uHurt*smoothstep(.12,.5,r)*.7); c+=(fract(o+uTime*7.13)-.5)*.007; gl_FragColor=vec4(c,1.); }`);
     this.u = this.final.material.uniforms;
     /* Each frame is drawn a little shifted, by less than a dot, and laid over the last one, which is moved along with the view first. So a
        smaller drawing grows into a full, sharp picture, and edges stand still. What does not fit the new frame (something moved or came
@@ -78,17 +78,17 @@ export class Post {
     this.blend = pass({ tC: { value: this.scene.texture }, tD: { value: this.scene.depthTexture }, tH: tex(), uIn: v2(), uOut: v2(), uJ: v2(), uInv: { value: new THREE.Matrix4() }, uPrev: { value: new THREE.Matrix4() }, uGo: { value: new THREE.Vector3() }, uWith: { value: new THREE.Vector3() }, uClose: { value: 0 }, uKeep: { value: 0 }, uSeed: { value: 0 } }, `
       uniform sampler2D tC,tH; uniform highp sampler2D tD; uniform vec2 uIn,uOut,uJ; uniform highp mat4 uInv,uPrev; uniform vec3 uGo,uWith; uniform float uClose,uKeep,uSeed;
       vec3 T(vec3 c){ if(!(c.r>=0.&&c.g>=0.&&c.b>=0.)) c=vec3(0.); c=min(c,vec3(60.)); return sqrt(c/(1.+max(c.r,max(c.g,c.b)))); }
-      void main(){ vec2 pos=vUv*uIn+uJ; ivec2 I=ivec2(floor(pos)), top=ivec2(uIn)-1; vec3 sum=vec3(0.), a=vec3(0.), b=vec3(0.), lo=vec3(9.), hi=vec3(0.); float w=0., best=0., z=1.; vec2 sc=uOut/uIn;
-        for(int j=0;j<5;j++){ int x=j==1?-1:j==2?1:0, y=j==3?-1:j==4?1:0; ivec2 i=clamp(I+ivec2(x,y),ivec2(0),top); vec3 c=T(texelFetch(tC,i,0).rgb); vec2 d=(vec2(I+ivec2(x,y))+.5-pos)*mix(1.,sc.x,.55); float k=exp(-2.1*dot(d,d)); sum+=c*k; w+=k; best=max(best,k); a+=c; b+=c*c; lo=min(lo,c); hi=max(hi,c); z=min(z,texelFetch(tD,i,0).r); }
+      void main(){ vec2 pos=vUv*uIn+uJ; ivec2 I=ivec2(floor(pos)), top=ivec2(uIn)-1; vec3 sum=vec3(0.), a=vec3(0.), b=vec3(0.), lo=vec3(9.), hi=vec3(0.); float w=0., best=0., z=1., go=0.; vec2 sc=uOut/uIn;
+        for(int j=0;j<5;j++){ int x=j==1?-1:j==2?1:0, y=j==3?-1:j==4?1:0; ivec2 i=clamp(I+ivec2(x,y),ivec2(0),top); vec4 s=texelFetch(tC,i,0); vec3 c=T(s.rgb); if(s.a<.5||s.a>1.02) go=1.; vec2 d=(vec2(I+ivec2(x,y))+.5-pos)*mix(1.,sc.x,.55); float k=exp(-2.1*dot(d,d)); sum+=c*k; w+=k; best=max(best,k); a+=c; b+=c*c; lo=min(lo,c); hi=max(hi,c); z=min(z,texelFetch(tD,i,0).r); }
         vec3 now=sum/w; a/=5.; vec3 dev=sqrt(max(b/5.-a*a,0.));
         vec4 r=uInv*vec4(vUv*2.-1.,z*2.-1.,1.); vec3 rel=r.xyz/r.w; vec3 was=rel+uGo; if(length(rel)<uClose) was-=uWith; // the suit flies along with the camera
         vec4 q=uPrev*vec4(was,1.); vec2 u=q.xy/q.w*.5+.5; float keep=uKeep*step(0.,q.w)*step(max(abs(u.x-.5),abs(u.y-.5)),.5);
-        if(keep<=0.){ gl_FragColor=vec4(now,1.); return; }
+        if(keep<=0.){ gl_FragColor=vec4(now,1.-go); return; }
         vec2 p=u*uOut, c1=floor(p-.5)+.5, f=p-c1; vec2 w0=f*(-.5+f*(1.-.5*f)), w1=1.+f*f*(-2.5+1.5*f), w2=f*(.5+f*(2.-1.5*f)), w3=f*f*(-.5+.5*f), w12=w1+w2; vec2 t0=(c1-1.)/uOut, t3=(c1+2.)/uOut, t12=(c1+w2/w12)/uOut; // the old picture read with a sharp filter
         vec3 h=texture2D(tH,vec2(t12.x,t0.y)).rgb*w12.x*w0.y+texture2D(tH,vec2(t0.x,t12.y)).rgb*w0.x*w12.y+texture2D(tH,t12).rgb*w12.x*w12.y+texture2D(tH,vec2(t3.x,t12.y)).rgb*w3.x*w12.y+texture2D(tH,vec2(t12.x,t3.y)).rgb*w12.x*w3.y; h/=w12.x*w0.y+w0.x*w12.y+w12.x*w12.y+w3.x*w12.y+w12.x*w3.y;
-        float mv=length((u-vUv)*uOut); float still=1.-min(mv*2.,1.); vec3 e=dev*mix(1.35,1.,min(mv*.1,1.))+.004, mn=mix(max(a-e,lo-.004),a-dev*3.-.008,still), mx=mix(min(a+e,hi+.004),a+dev*3.+.008,still); mn=min(mn,now); mx=max(mx,now); vec3 mid=(mn+mx)*.5, half_=(mx-mn)*.5+1e-4, v=(h-mid)/half_; float m=max(abs(v.x),max(abs(v.y),abs(v.z))); if(m>1.) h=mid+(h-mid)*mix(1./m,1.,still*.7);
+        float mv=length((u-vUv)*uOut); float went=max(go,step(texture2D(tH,u).a,.9)), still=(1.-min(mv*2.,1.))*(1.-went); vec3 e=dev*mix(1.35,1.,min(mv*.1,1.))+.004, mn=mix(max(a-e,lo-.004),a-dev*3.-.008,still), mx=mix(min(a+e,hi+.004),a+dev*3.+.008,still); mn=min(mn,now); mx=max(mx,now); vec3 mid=(mn+mx)*.5, half_=(mx-mn)*.5+1e-4, v=(h-mid)/half_; float m=max(abs(v.x),max(abs(v.y),abs(v.z))); if(m>1.) h=mid+(h-mid)*mix(1./m,1.,still*(dot(h-mid,vec3(1.))>0.?.35:.7)); // a glint on something still may stay a little, a dark railing longer
         float al=mix(.055,.13,min(mv*.05,1.))*mix(.35,1.,best)+.10*smoothstep(1.,4.,m); al=max(al,1.-keep);
-        float o=fract(52.9829189*fract(dot(gl_FragCoord.xy+uSeed*5.588,vec2(.06711056,.00583715))))-.5; gl_FragColor=vec4(mix(h,now,al)+o/1023.,1.); }`);
+        float o=fract(52.9829189*fract(dot(gl_FragCoord.xy+uSeed*5.588,vec2(.06711056,.00583715))))-.5; gl_FragColor=vec4(mix(h,now,al)+o/1023.,1.-go); }`);
   }
 
   /* Called right before the scene is drawn. move: how far the thing the camera follows has gone since the last frame; near: how close it is. */

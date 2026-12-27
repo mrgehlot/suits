@@ -10,7 +10,8 @@
      end()          put everything away                                                                                   */
 import { Gear, S, gearMat, helicopter, SHIP, ship, ambulance, engine, bus, Folk, column } from './callkit.js';
 import { Rail } from './rail.js';
-import { addBox } from './city.js';
+import { addBox, ny } from './city.js';
+import { CITY } from './place.js';
 import { drawMap } from './visor.js';
 import { Alma } from './alma.js';
 import { clamp, damp, lerp, smooth } from './util.js';
@@ -23,9 +24,9 @@ export default kit => {
   const data = kit.data('calls', { n: 0 }), room = () => G.room, UP = V(0, 1, 0), hot = '#ffb45e', mint = '#8ff5dc', q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), t1 = V(), t2 = V(), N = V();
   const flatTo = (a, b) => Math.hypot(a.x - b.x, a.z - b.z), level = () => Math.min(6, Math.floor(data.n / 4)), clear = (p, n = 12) => !inside(p.x, p.y, p.z, n);
 
-  /* ---------- what is always there: the railway and the rescue ship in the bay ---------- */
-  const rail = new Rail(city, fx), boat = ship(), PAD = V(SHIP.x + SHIP.along, SEA + SHIP.pad, SHIP.z); city.add(boat.geometry.rotateY(SHIP.yaw).translate(SHIP.x, SEA, SHIP.z), gearMat());
-  { for (const [a, b, w, y] of [[-46, 28, 9.6, 7.3], [28, 40, 7, 7.6], [40, 48, 3.4, 8.6], [-42.5, -16.5, 11.5, 9.2], [-12, 18, 8.25, 11.9], [-5, 15, 7.25, 15.4], [5.5, 14.5, 8, 18.7], [-3.3, 2.3, 2.5, 19.9]]) addBox(SHIP.x + (a + b) / 2, SEA - 6, SHIP.z, (b - a) / 2, SEA + y, w); addBox(SHIP.x + 27, SEA, SHIP.z, 0.8, SEA + 14, 0.8); addBox(SHIP.x + 8, SEA + 18, SHIP.z, 0.3, SEA + 28, 0.3); }
+  /* ---------- what is always there: the railway and the rescue ship, where the city has them (place.js) ---------- */
+  const rail = CITY.rail ? new Rail(city, fx) : { v: 0, yaw: 0, cars: [], gone: [], reset() {}, update() {}, bump: () => false }, PAD = V(SHIP.x + SHIP.along, SEA + SHIP.pad, SHIP.z); if (CITY.ship) city.add(ship().geometry.rotateY(SHIP.yaw).translate(SHIP.x, SEA, SHIP.z), gearMat());
+  if (CITY.ship) { for (const [a, b, w, y] of [[-46, 28, 9.6, 7.3], [28, 40, 7, 7.6], [40, 48, 3.4, 8.6], [-42.5, -16.5, 11.5, 9.2], [-12, 18, 8.25, 11.9], [-5, 15, 7.25, 15.4], [5.5, 14.5, 8, 18.7], [-3.3, 2.3, 2.5, 19.9]]) addBox(SHIP.x + (a + b) / 2, SEA - 6, SHIP.z, (b - a) / 2, SEA + y, w); addBox(SHIP.x + 27, SEA, SHIP.z, 0.8, SEA + 14, 0.8); addBox(SHIP.x + 8, SEA + 18, SHIP.z, 0.3, SEA + 28, 0.3); }
   const show = (o, on) => { o.visible = on; return o; }, mesh = g => { const m = new THREE.Mesh(g, gearMat()); m.receiveShadow = true; scene.add(m); return show(m, false); };
   const heli = helicopter(); scene.add(show(heli, false)); const amb = mesh(ambulance()), eng = mesh(engine()), busG = bus(), buses = [0, 1, 2].map(() => mesh(busG)), folk = new Folk(scene, people, 24), pillar = column(); scene.add(pillar);
   /* the place to bring people to: a broad ring of light on the ground */
@@ -70,7 +71,7 @@ export default kit => {
     const gone = () => { fx.boom(p.clone(), 3.2, camera.position); fx.debris(p.clone(), v.clone(), 16, 1.6, collide); sfx.boom(p.distanceTo(camera.position)); jolt(0.6); show(heli, false); if (me.load?.carry === 'up') me.load = null; };
     return {
       id: 'heli', name: 'Helicopter going down', won: 'Helicopter caught', ask: 'Falling helicopter', reach: 330, at: () => p,
-      say: 'Rescue helicopter in trouble near the bay. The engine is burning.',
+      say: `Rescue helicopter in trouble near the ${CITY.water}. The engine is burning.`,
       idle(dt) { t += dt; yaw += dt * 0.35; p.set(c.x + Math.sin(t * 0.25) * 26, c.y + Math.sin(t * 0.8) * 3, c.z + Math.cos(t * 0.25) * 26); heli.rotation.set(Math.sin(t * 1.7) * 0.07, yaw, Math.sin(t * 1.3) * 0.1); turn(dt, 1); if (p.distanceTo(camera.position) < 1500) hurtSmoke(dt); hum.set('rotor', loud(p) * 0.5); },
       begin() { st = 'fall'; h0 = Math.max(30, far()); say('Its tail rotor has gone. Get underneath and catch it!'); sfx.crash?.(p.distanceTo(camera.position)); },
       run(dt) {
@@ -96,7 +97,7 @@ export default kit => {
       },
       get back() { return st === 'carry' || st === 'down' ? 6.5 : 0; },
       get arms() { return st === 'carry' || st === 'down' && landed < 0.6 ? 'up' : null; },
-      task: () => st === 'fall' ? 'Get right underneath it to catch it' : st === 'carry' ? flatTo(p, PAD) < 120 ? 'Lower it onto the ring on the ship' : 'Carry it to the rescue ship in the bay' : 'Setting it down',
+      task: () => st === 'fall' ? 'Get right underneath it to catch it' : st === 'carry' ? flatTo(p, PAD) < 120 ? 'Lower it onto the ring on the ship' : `Carry it to the rescue ship on the ${CITY.water}` : 'Setting it down',
       bar: () => st === 'fall' ? clamp(far() / h0) : clamp(hull / 100), barName: () => st === 'fall' ? 'Height' : 'Helicopter', clock: () => st === 'fall' ? far() / Math.max(sink * 0.9, -v.y) : left,
       hud(h) { if (st === 'fall') { t1.copy(p).y -= HELD; h.mark(t1, 'Catch it here', hot, 1.6); } else if (st === 'carry') h.mark(PAD, 'Set it down', mint, 9); }, goal: () => st === 'fall' ? p : PAD,
       later: 14, end() { show(heli, false); hum.set('rotor', 0); for (const f of [...folk.list]) if (f.call === 'heli') folk.drop(f); if (/up/.test(me.load?.carry)) me.load = null; },
@@ -146,17 +147,17 @@ export default kit => {
 
   /* ---------- 3. the bridge ---------- */
   function bridgecall() {
-    const lv = level(), X = -330, Y = 36, Z = 1690 + Math.random() * 240, c = V(X, Y + 1, Z), mine = [], undo = [], W = {}; let st = 'wait', safe = 100, wave = 0, wait = 0, t = 0, hits = 0;
+    const lv = level(), B = CITY.bridge, sy = Math.sin(B.yaw), cy = Math.cos(B.yaw), far = R() * 160, X = B.x + sy * far, Y = B.y, Z = B.z + cy * far, c = V(X, Y + 1, Z), px = (x, z) => X + x * cy + z * sy, pz = (x, z) => Z - x * sy + z * cy, /* x across the deck, z along it */ mine = [], undo = [], W = {}; let st = 'wait', safe = 100, wave = 0, wait = 0, t = 0, hits = 0;
     const plan = [[['mite', 4 + (lv >> 1)]], [['mite', 3 + (lv >> 1)], ['hornet', 1 + (lv >> 1)]], [['hornet', 2 + (lv >> 1)], ['warden', 1], ['mite', 2]]];
-    const spot = [[-6.2, -19, 0.12], [5.4, -2, Math.PI - 0.06], [-5.4, 16, 0.05]].map(([x, z, a], i) => { const b = buses[i], w = Math.abs(Math.sin(a)) * 5.8 + 1.4; b.position.set(X + x, Y, Z + z); b.rotation.set(0, a, 0); show(b, true); undo.push(wall(X + x, Y, Z + z, w, Y + 3.3, 5.9)); return { p: V(X + x, Y + 4.4, Z + z), v: V(), r: 4.8, hurt(d) { hits++; safe = Math.max(0, safe - d * 0.13); fx.spark(t1.set(X + x + R() * 2.6, Y + 1 + Math.random() * 2, Z + z + R() * 9).clone(), UP, '#ffc27a', 14, 8); if (hits % 4 === 0) sfx.glass(this.p.distanceTo(camera.position)); if (Math.random() < 0.06) sfx.scream(this.p.distanceTo(camera.position)); } }; });
-    for (let i = 0; i < 11; i++) { const s = spot[i % 3], f = folk.add(s.p.x + (s.p.x < X ? 2.7 : -2.7) + R() * 1.2, Y, s.p.z - 4 + (i / 3 | 0) * 2.3 + R(), Math.random() * 6, i % 4 === 3 ? 1 : -1); f.call = 'bridge'; }
+    const spot = [[-6.2, -19, 0.12], [5.4, -2, Math.PI - 0.06], [-5.4, 16, 0.05]].map(([x, z, a], i) => { const b = buses[i], t = a + B.yaw, wx = px(x, z), wz = pz(x, z); b.position.set(wx, Y, wz); b.rotation.set(0, t, 0); show(b, true); undo.push(...[-3.9, 0, 3.9].map(k => wall(wx + Math.sin(t) * k, Y, wz + Math.cos(t) * k, 1.9, Y + 3.3, 1.9))); return { x, z, p: V(wx, Y + 4.4, wz), v: V(), r: 4.8, hurt(d) { hits++; safe = Math.max(0, safe - d * 0.13); fx.spark(t1.set(wx + R() * 4, Y + 1 + Math.random() * 2, wz + R() * 4).clone(), UP, '#ffc27a', 14, 8); if (hits % 4 === 0) sfx.glass(this.p.distanceTo(camera.position)); if (Math.random() < 0.06) sfx.scream(this.p.distanceTo(camera.position)); } }; });
+    for (let i = 0; i < 11; i++) { const s = spot[i % 3], u = s.x + (s.x < 0 ? 2.7 : -2.7) + R() * 1.2, w = s.z - 4 + (i / 3 | 0) * 2.3 + R(), f = folk.add(px(u, w), Y, pz(u, w), Math.random() * 6, i % 4 === 3 ? 1 : -1); f.call = 'bridge'; }
     return {
       id: 'bridge', name: 'Drones over the bridge', won: 'Bridge is clear', ask: 'Bridge under attack', reach: 420, at: () => c,
-      say: 'People are stranded on the bay bridge, and drones are heading for them.',
-      idle(dt) { t += dt; for (let n = every(W, 's', dt, 0.12); n--;) smoke(t1.copy(spot[1].p).setY(Y + 3).setZ(spot[1].p.z + 5), 0.7, 0.07, 0.5); },
+      say: `People are stranded on ${B.name}, and drones are heading for them.`,
+      idle(dt) { t += dt; for (let n = every(W, 's', dt, 0.12); n--;) smoke(t1.set(px(spot[1].x, spot[1].z + 5), Y + 3, pz(spot[1].x, spot[1].z + 5)), 0.7, 0.07, 0.5); },
       begin() { st = 'fight'; wait = 0.5; say('Keep the drones off those buses.'); },
       run(dt) {
-        t += dt; this.idle(0); for (let n = every(W, 's', dt, 0.1); n--;) { t1.copy(spot[1].p).setY(Y + 3); t1.z += 5; smoke(t1, 0.7, 0.07, 0.5); if (Math.random() < 0.4) flame(t1, 0.6); }
+        t += dt; this.idle(0); for (let n = every(W, 's', dt, 0.1); n--;) { t1.set(px(spot[1].x, spot[1].z + 5), Y + 3, pz(spot[1].x, spot[1].z + 5)); smoke(t1, 0.7, 0.07, 0.5); if (Math.random() < 0.4) flame(t1, 0.6); }
         for (let i = mine.length; i--;) { const d = mine[i]; if (d.dead) { mine.splice(i, 1); continue; } if (d.prey && d.hp < d.max && Math.random() < dt * 0.8) d.prey = null; } // one that is hit turns on you
         wait -= dt; if (wave < plan.length && (wait <= 0 && !mine.length || wait < -28)) { for (const [k, n] of plan[wave]) for (let i = 0; i < n; i++) { const d = war.spawn(k, t1.set(X, 120, Z)); d.prey = Math.random() < 0.8 ? pick(spot) : null; mine.push(d); } wave++; wait = 1.5; sfx.lock(); if (wave > 1) note(wave === plan.length ? 'The last of them, with a warden' : 'More of them coming in', 2.5); }
         if (safe <= 0) return { ok: false, text: 'Too many people were hurt. Other crews are taking over.' };
@@ -169,23 +170,23 @@ export default kit => {
   }
 
   /* ---------- 4. the burning tower ---------- */
-  const railAt = (x, z, m) => Math.abs(Math.abs(x) - 605) < m && z > -900 && z < 680 || (Math.abs(z + 825) < m || Math.abs(z - 605) < m) && Math.abs(x) < 680;
+  const L = CITY.rail, railAt = (x, z, m) => !!L && x > L.x0 - m && x < L.x1 + m && z > L.z0 - m && z < L.z1 + m && !(x > L.x0 + m && x < L.x1 - m && z > L.z0 + m && z < L.z1 - m);
   function firecall() {
-    const lv = level(), W = {}, undo = []; let b = null, spots, zone, side; const list = city.blds.filter(q => !q.state && q.h > 62 + lv * 6 && q.h < 130 && q.hx > 9 && q.hz > 9 && Math.hypot(q.x, q.z) < 1050 && !railAt(q.x, q.z, 75)).map(q => ({ q, d: Math.abs(flatTo(q, me.p) - 480) + Math.random() * 260 })).sort((a, c) => a.d - c.d);
+    const lv = level(), W = {}, undo = []; let b = null, spots, zone, side, dx, dz, turn; const loc = (x, z) => V(zone.x + dz * x + dx * z, 0, zone.z - dx * x + dz * z); /* x across the street, z along it */ const list = city.blds.filter(q => !q.state && q.h > 62 + lv * 6 && q.h < 130 && q.hx > 9 && q.hz > 9 && flatTo(q, me.p) < 1500).map(q => ({ q, d: Math.abs(flatTo(q, me.p) - 480) + Math.random() * 260 })).sort((a, c) => a.d - c.d);
     for (const { q } of list.slice(0, 60)) {
-      const xr = Math.round(q.x / 110 - 0.5) * 110 + 55, cz = Math.round(q.z / 110) * 110, z = clamp(q.z, cz - 24, cz + 24); if (surface(xr, z) !== 0 || inside(xr, 4, z, 3)) continue; const got = [];
+      const s = ny.near(q.x, q.z, 80); if (!s || surface(s.x, s.z) !== 0 || railAt(s.x, s.z, 18) || [-16, -8, 0, 8, 16].some(k => inside(s.x + s.dx * k, 4, s.z + s.dz * k, 3))) continue; const got = [];
       for (let i = 0; i < 90 && got.length < 6; i++) { const near = got[0], x = near ? near.x + R() * 13 : q.x + R() * 1.7 * q.hx, y = near ? near.z + R() * 13 : q.z + R() * 1.7 * q.hz, h = cast(t1.set(x, q.top + 14, y), t2.set(0, -1, 0), 30); if (!h) continue; const top = q.top + 14 - h.t; if (Math.abs(top - q.top) > 0.7 || got.some(g => Math.hypot(g.x - x, g.z - y) < 1.5) || inside(x, top + 1.3, y, 0.9) || [[1.1, 0], [-1.1, 0], [0, 1.1], [0, -1.1]].some(([a, c]) => !inside(x + a, top - 0.4, y + c, 0))) continue; got.push(V(x, top, y)); }
-      if (got.length === 6) { b = q; spots = got; zone = V(xr, 0, z); side = Math.sign(q.x - xr); break; }
+      if (got.length === 6) { b = q; spots = got; zone = V(s.x, 0, s.z); dx = s.dx; dz = s.dz; turn = Math.atan2(dx, dz); side = (q.x - s.x) * dz - (q.z - s.z) * dx < 0 ? -1 : 1; break; }
     }
     if (!b) return null;
     const c = V(b.x, b.top + 2, b.z), was = b.shown, all = 6, burn = [], left0 = 185 - lv * 8; let st = 'wait', left = left0, saved = 0, t = 0; const held = [], roof = spots.map(p => { const f = folk.add(p.x, p.y, p.z, Math.random() * 6, 1); f.call = 'fire'; f.up = true; return f; }); wreck.show(b, Math.max(was, 0.42));
-    for (const [dx, dz] of [[-side, 0], [0, 1], [0, -1], [side, 0]]) for (const k of [0.45, 0.62, 0.8]) { t1.set(b.x - dx * -46, b.h * k, b.z - dz * -46); const h = cast(t1, t2.set(-dx, 0, -dz), 60); if (h?.b?.o === b) burn.push(t1.clone().addScaledVector(t2, h.t - 0.6)); }
+    for (const [u, w] of [[-1, 0], [0, 1], [0, -1], [1, 0]]) for (const k of [0.45, 0.62, 0.8]) { t1.set(b.x + u * (b.hx + 14), b.h * k, b.z + w * (b.hz + 14)); const h = cast(t1, t2.set(-u, 0, -w), 40); if (h?.b?.o === b) burn.push(t1.clone().addScaledVector(t2, h.t - 0.6)); }
     { const far = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, d]) => V(b.x + a * b.hx * 0.75, b.top - 1, b.z + d * b.hz * 0.75)).sort((a, d) => flatTo(d, spots[0]) - flatTo(a, spots[0])); var plume = far.slice(0, 2); }
-    amb.position.set(zone.x + side * 5.4, 0, zone.z + 12.5); amb.rotation.set(0, 0, 0); eng.position.set(zone.x + side * 5.2, 0, zone.z - 13.5); eng.rotation.set(0, Math.PI, 0); ring.position.copy(zone).setY(0.06); undo.push(wall(amb.position.x, 0, amb.position.z, 1.25, 2.8, 3.1), wall(eng.position.x, 0, eng.position.z, 1.35, 3.4, 4.4));
-    for (let i = 0; i < 3; i++) { const f = folk.add(zone.x + side * (3.2 + i * 0.4), 0, zone.z + 7.6 - i * 7, side * -HP, 0); f.call = 'fire'; }
+    amb.position.copy(loc(side * 3.4, 12.5)); amb.rotation.set(0, turn, 0); eng.position.copy(loc(side * 3.2, -13.5)); eng.rotation.set(0, turn + Math.PI, 0); const box = (o, w, y, l) => wall(o.position.x, 0, o.position.z, Math.abs(dz) * w + Math.abs(dx) * l, y, Math.abs(dx) * w + Math.abs(dz) * l); ring.position.copy(zone).setY(0.06); undo.push(box(amb, 1.25, 2.8, 3.1), box(eng, 1.35, 3.4, 4.4)); const nearby = traffic.lanes.map(l => [l, ny.meets(l, zone, 9)]).filter(q => q[1] !== null);
+    for (let i = 0; i < 3; i++) { const p = loc(side * (3.2 + i * 0.4), 7.6 - i * 7), f = folk.add(p.x, 0, p.z, turn + side * -HP, 0); f.call = 'fire'; }
     const fires = dt => { const near = c.distanceTo(camera.position); hum.set('fire', loud(c, 40) * 0.5); if (near > 1700) return; for (let n = every(W, 'f', dt, near < 500 ? 0.02 : 0.05); n--;) { const p = pick(burn) || c; if (Math.random() < 0.3) { const e = plume[Math.random() * plume.length | 0], g = 0.09 + Math.random() * 0.05; fx.smoke.emit(e.x + R() * 5, e.y, e.z + R() * 5, 4 + R() * 3, 8 + Math.random() * 5, 2 + R() * 3, 8 + Math.random() * 3, 5, 26, g, g * 0.95, g * 0.9, 0.62, 0.12, -0.3); flame(e, 3); } smoke(p, 2.6, 0.06, 0.55, null, 3.6); if (near < 700) flame(p, 2.4); } };
     const hold = dt => { // the street stays closed around the crews
-      if (flatTo(camera.position, zone) > 900) return; for (const l of traffic.lanes) if (l.ax ? Math.abs(l.x - zone.x) < 9 : false) for (const q of l.cars) { if (q.st) continue; const w = l.dir > 0 ? l.a + q.s : l.b - q.s, to = (zone.z - w) * l.dir; if (Math.abs(to) < 19) { q.s += (to > 0 ? to + 20 : 20 - Math.abs(to)); if (q.s > l.b - l.a) q.s -= l.b - l.a; W.sort = true; } else if (to > 0 && to < 34) q.stop = Math.max(q.stop, 0.4); } if (W.sort) { W.sort = false; for (const l of traffic.lanes) l.cars.sort((a, c) => a.s - c.s); } void dt; };
+      if (flatTo(camera.position, zone) > 900) return; for (const [l, at] of nearby) for (const q of l.cars) { if (q.st) continue; const to = at - q.s; if (Math.abs(to) < 19) { q.s += (to > 0 ? to + 20 : 20 - Math.abs(to)); if (q.s > l.b - l.a) q.s -= l.b - l.a; W.sort = true; } else if (to > 0 && to < 34) q.stop = Math.max(q.stop, 0.4); } if (W.sort) { W.sort = false; for (const [l] of nearby) l.cars.sort((a, c) => a.s - c.s); } void dt; };
     [amb, eng, ring].forEach(o => show(o, true)); pillar.position.copy(plume[0]).setY(b.top - 3); show(pillar, true);
     return {
       id: 'fire', name: 'Tower on fire', won: 'Rescue complete', ask: 'Tower on fire', reach: 210, at: () => c,
@@ -198,7 +199,7 @@ export default kit => {
         for (const f of roof) { if (!f.up || f.held) continue; const d = flatTo(f.p, me.p), dy = me.p.y - 1 - f.p.y; if (d < 11 && Math.abs(dy) < 3 && slow && held.length < 2 && me.alive) { f.yaw = Math.atan2(me.p.x - f.p.x, me.p.z - f.p.z); if (d > 1.7 && !cast(t1.copy(f.p).setY(f.p.y + 1), t2.set(me.p.x - f.p.x, 0, me.p.z - f.p.z).normalize(), d - 0.4)) { f.go = { x: me.p.x, z: me.p.z }; f.pace = 3; f.to = 0; } if (d < 1.9 && !room()?.foot) { f.held = true; f.go = null; f.gait = 0; f.to = 0; f.hang = 0.25; f.q = new THREE.Quaternion(); f.s = held.some(q => q.s === 1) ? -1 : 1; held.push(f); me.load = { top: LIFT + 6, pull: 0, carry: 'hold' }; sfx.click(); if (held.length === 2 || !roof.some(q => q.up && !q.held)) say(pick(['Hold on tight, everyone.', 'Got them. Down to the ambulance.'])); } } else if (f.go) { f.go = null; f.gait = 0; f.to = 1; } }
         if (held.length) {
           laden(); for (const f of held) { t1.set(f.s * 0.62, 0.1, 0.12).applyQuaternion(body); f.p.copy(suit.root.position).add(t1); f.q.copy(body); f.hang = 0.25; }
-          if (flatTo(me.p, zone) < 8 && me.p.y < 4.2 && slow && me.alive) { for (const f of held) { f.held = false; f.up = false; f.q = null; f.hang = 0; f.p.set(me.p.x + Math.cos(me.face) * f.s * 1.1, 0, me.p.z - Math.sin(me.face) * f.s * 1.1); f.pace = 2.8; f.go = { x: amb.position.x - side * 0.4 + R(), z: amb.position.z - 4.2 }; f.then = q => folk.drop(q); saved++; } held.length = 0; me.load = null; sfx.ring(); note(saved < all ? `${saved} of ${all} safe` : 'Everyone is down', 2); }
+          if (flatTo(me.p, zone) < 8 && me.p.y < 4.2 && slow && me.alive) { for (const f of held) { f.held = false; f.up = false; f.q = null; f.hang = 0; f.p.set(me.p.x + Math.cos(me.face) * f.s * 1.1, 0, me.p.z - Math.sin(me.face) * f.s * 1.1); f.pace = 2.8; const w = loc(side * 3, 8.3); f.go = { x: w.x + R(), z: w.z }; f.then = q => folk.drop(q); saved++; } held.length = 0; me.load = null; sfx.ring(); note(saved < all ? `${saved} of ${all} safe` : 'Everyone is down', 2); }
         }
         if (saved === all) { st = 'done'; return { ok: true, share: 0.7 + 0.3 * clamp(left / 90), text: 'All six are safe.' }; }
         if (left <= 0) { st = 'done'; return { ok: saved > 0, share: saved / all * 0.7, text: saved ? `${saved} of ${all} by you. The fire crews reached the others.` : 'The fire crews had to go up by themselves.' }; }
@@ -211,7 +212,7 @@ export default kit => {
   }
 
   /* ---------- who calls, and when ---------- */
-  const KINDS = { heli: helicall, fire: firecall, train: traincall, bridge: bridgecall }; let open = [], cur = null, next = 0, bag = [], over = null, fading = [], count = 0, started = 0;
+  const KINDS = { ...(CITY.ship && { heli: helicall }), fire: firecall, ...(CITY.rail && { train: traincall }), ...(CITY.bridge && { bridge: bridgecall }) }; let open = [], cur = null, next = 0, bag = [], over = null, fading = [], count = 0, started = 0;
   const offer = () => { if (!bag.length) bag = Object.keys(KINDS).sort(R); const k = bag.find(q => !open.some(o => o.id === q) && !fading.some(o => o.m.id === q)); if (!k) return; bag.splice(bag.indexOf(k), 1); const m = KINDS[k](); if (!m) return; m.t = 0; open.push(m); sfx.lock(); note(`${m.name}, ${Math.round(m.at().distanceTo(me.p) / 10) * 10} m away`, 3.5); say(m.say); };
   const drop = m => { open = open.filter(o => o !== m); m.end(); };
   const finish = r => {
@@ -235,8 +236,8 @@ export default kit => {
 
   return {
     id: 'calls',
-    mode: { name: 'Emergencies', short: 'Rescues', text: 'Calls for help come in from all over the city: a falling helicopter, a runaway train, drones over the bridge, a tower on fire. Fly to one to answer it. The points you earn buy better parts at the workbench in your lab.', more: () => data.n ? ` ${data.n} answered so far.` : '' },
-    start() { wipe(); next = 2.5; started = 0; bag = data.n ? [] : ['fire', 'heli', 'bridge', 'train']; note(touch ? 'Hold Up to lift off. Calls will show as orange marks' : 'Hold Space to take off. Calls will show as orange marks', 5); },
+    mode: { name: 'Emergencies', short: 'Rescues', text: `Calls for help come in from all over the city${CITY.ship && CITY.rail && CITY.bridge ? ': a falling helicopter, a runaway train, drones over the bridge, a tower on fire' : ''}. Fly to one to answer it. The points you earn buy better parts at the workbench in your lab.`, more: () => data.n ? ` ${data.n} answered so far.` : '' },
+    start() { wipe(); next = 2.5; started = 0; bag = data.n ? [] : ['fire', 'heli', 'bridge', 'train'].filter(k => KINDS[k]); note(touch ? 'Hold Up to lift off. Calls will show as orange marks' : 'Hold Space to take off. Calls will show as orange marks', 5); },
     stop() { wipe(); },
     update(dt) {
       started += dt; if (over && (over.t += dt) > 6) over = null; for (const f of [...fading]) if ((f.t -= dt) <= 0 || f.t < f.m.later - 4 && f.m.goal().distanceTo(me.p) > 700) { f.m.end(); fading.splice(fading.indexOf(f), 1); }

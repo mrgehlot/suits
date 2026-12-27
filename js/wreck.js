@@ -2,7 +2,7 @@
    them as damaged, drops them, leaves rubble behind and can put the whole city back. */
 import * as THREE from 'three';
 import { STATIC, MIRROR, haze } from './sky.js';
-import { addBox, collide, inside, SEA } from './city.js';
+import { addBox, collide, hill, inside, SEA } from './city.js';
 import { clamp, lerp, smooth, rng } from './util.js';
 import { sfx } from './audio.js';
 
@@ -58,7 +58,7 @@ export class Wreck {
   step(b, dt) {
     const fx = this.fx, near = 60 + b.h, dist = Math.hypot(b.x - this.cam.x, b.z - this.cam.z), was = b.t; b.t += dt; if (dist < 900) fx.shake = Math.max(fx.shake, 0.75 * clamp(1 - (dist - near) / 420));
     const go = b.t > b.wait; if (go) { b.vs = Math.min(34, b.vs + 6.2 * dt); b.sink += b.vs * dt; }
-    const D0 = (b.upper ? b.upper.c : b.top) - b.stub, u = clamp(b.sink / D0), lean = (b.upper ? 0.05 : 0.17) * u * u;
+    const D0 = (b.upper ? b.upper.c : b.top - (b.up || 0)) - b.stub, u = clamp(b.sink / D0), lean = (b.upper ? 0.05 : 0.17) * u * u;
     M1.makeRotationAxis(b.ax, lean); M.makeTranslation(b.x, -Math.min(b.sink, D0), b.z).multiply(M1).multiply(M1.makeTranslation(-b.x, 0, -b.z)); const T = M.clone();
     if (go) for (const q of b.parts) if (!b.upper?.list.includes(q)) { this.put(q, M1.copy(T).multiply(q.cut || q.m)); if (q.box) { const h = (q.cut ? b.upper.c : q.y1) - Math.min(b.sink, D0); q.box.y0 = -20; q.box.y1 = h; } }
     if (b.upper && !b.upper.done) {
@@ -68,11 +68,11 @@ export class Wreck {
       if (U.a > 0.3) for (const k of [0.45, 0.7, 0.95]) { const p = V(U.mid.x, U.c + U.H * k, U.mid.z).applyMatrix4(TU).addScaledVector(b.d, U.r * 0.6); if (p.y < 4 || inside(p.x, p.y, p.z, 1) || U.a > 2.1) { this.crash(b, TU, p); break; } }
     }
     if (go && u < 1) {
-      const n = dist < 700 ? 150 * dt : 40 * dt; for (let k = 0; k < n + Math.random() - 0.5; k++) { const a = Math.random() * 6.283, c = Math.cos(a), s = Math.sin(a), g = 0.62 + Math.random() * 0.2; fx.smoke.emit(b.x + c * b.hx, 1 + Math.random() * 6, b.z + s * b.hz, c * (11 + Math.random() * 15), 1.5 + Math.random() * 6, s * (11 + Math.random() * 15), 3.5 + Math.random() * 3.5, 7, 21 + Math.random() * 15, g, g * 0.94, g * 0.86, 0.8, 0.75, -0.2); }
-      if (Math.random() < dt * 14) fx.debris(V(b.x + R() * 2 * b.hx, Math.max(4, (b.top - b.sink) * Math.random()), b.z + R() * 2 * b.hz), V(R() * 10, 0, R() * 10), 3, 1.7, collide, CONCRETE);
-      if (Math.floor(b.t * 3) !== Math.floor(was * 3)) this.onCrush?.(V(b.x, 1, b.z), Math.max(b.hx, b.hz) + 12);
+      const n = dist < 700 ? 150 * dt : 40 * dt; for (let k = 0; k < n + Math.random() - 0.5; k++) { const a = Math.random() * 6.283, c = Math.cos(a), s = Math.sin(a), g = 0.62 + Math.random() * 0.2; fx.smoke.emit(b.x + c * b.hx, (b.up || 0) + 1 + Math.random() * 6, b.z + s * b.hz, c * (11 + Math.random() * 15), 1.5 + Math.random() * 6, s * (11 + Math.random() * 15), 3.5 + Math.random() * 3.5, 7, 21 + Math.random() * 15, g, g * 0.94, g * 0.86, 0.8, 0.75, -0.2); }
+      if (Math.random() < dt * 14) fx.debris(V(b.x + R() * 2 * b.hx, (b.up || 0) + Math.max(4, (b.top - (b.up || 0) - b.sink) * Math.random()), b.z + R() * 2 * b.hz), V(R() * 10, 0, R() * 10), 3, 1.7, collide, CONCRETE);
+      if (Math.floor(b.t * 3) !== Math.floor(was * 3)) this.onCrush?.(V(b.x, 1 + (b.up || 0), b.z), Math.max(b.hx, b.hz) + 12);
     }
-    if (u >= 1 && (!b.upper || b.upper.done)) { b.state = 2; this.pile(b.x, b.z, b.hx, b.hz, clamp(b.h / 14, 2.4, 6), b.stub); this.puff(V(b.x, 3, b.z), b.hx, 26, 15, 0.5); this.dirty = 0.05; return true; }
+    if (u >= 1 && (!b.upper || b.upper.done)) { b.state = 2; this.pile(b.x, b.z, b.hx, b.hz, clamp(b.h / 14, 2.4, 6), b.stub); this.puff(V(b.x, 3 + (b.up || 0), b.z), b.hx, 26, 15, 0.5); this.dirty = 0.05; return true; }
     return false;
   }
   /* the broken-off top meets the street or a neighbour */
@@ -84,10 +84,10 @@ export class Wreck {
   }
   pile(x, z, hx, hz, h, base = 0, solid = true) {
     const n = solid ? clamp(hx * hz / 2.6 | 0, 60, 210) : 36, o = new THREE.Object3D(), col = new THREE.Color();
-    for (let i = 0; i < n; i++) { const e = 1.22, ux = R() * 2 * e, uz = R() * 2 * e, r = Math.max(Math.abs(ux), Math.abs(uz)), px = x + ux * hx, pz = z + uz * hz; if (!solid && inside(px, 1, pz, 0.5)) continue;
-      const s = 1.1 + Math.random() ** 2 * 4.6; o.position.set(px, (solid ? r < 1 ? base + h * 0.62 * Math.max(0, 1 - Math.hypot(ux, uz)) * Math.random() : base * (e - r) / (e - 1) * Math.random() : 0) + 0.1, pz); o.rotation.set(R() * 1.3, Math.random() * 6, R() * 1.3); o.scale.set(s * (0.7 + Math.random()), s * (0.16 + Math.random() * 0.4), s * (0.6 + Math.random() * 0.7)); o.updateMatrix(); const k = this.ri++ % this.N; this.rub.setMatrixAt(k, o.matrix); col.set(CONCRETE[Math.random() * CONCRETE.length | 0]); this.rub.setColorAt(k, col); this.rub.count = Math.min(this.N, Math.max(this.rub.count, k + 1)); }
+    for (let i = 0; i < n; i++) { const e = 1.22, ux = R() * 2 * e, uz = R() * 2 * e, r = Math.max(Math.abs(ux), Math.abs(uz)), px = x + ux * hx, pz = z + uz * hz; if (!solid && inside(px, 1 + hill(px, pz), pz, 0.5)) continue;
+      const s = 1.1 + Math.random() ** 2 * 4.6; o.position.set(px, (solid ? r < 1 ? base + h * 0.62 * Math.max(0, 1 - Math.hypot(ux, uz)) * Math.random() : base * (e - r) / (e - 1) * Math.random() : 0) + 0.1 + hill(px, pz), pz); o.rotation.set(R() * 1.3, Math.random() * 6, R() * 1.3); o.scale.set(s * (0.7 + Math.random()), s * (0.16 + Math.random() * 0.4), s * (0.6 + Math.random() * 0.7)); o.updateMatrix(); const k = this.ri++ % this.N; this.rub.setMatrixAt(k, o.matrix); col.set(CONCRETE[Math.random() * CONCRETE.length | 0]); this.rub.setColorAt(k, col); this.rub.count = Math.min(this.N, Math.max(this.rub.count, k + 1)); }
     this.rub.instanceMatrix.needsUpdate = true; this.rub.instanceColor.needsUpdate = true;
-    if (solid) this.piles.push(addBox(x, -5, z, hx * 0.45, base + h * 0.3, hz * 0.45));
+    if (solid) this.piles.push(addBox(x, -5, z, hx * 0.45, hill(x, z) + base + h * 0.3, hz * 0.45));
   }
   /* put every building back */
   restore() {

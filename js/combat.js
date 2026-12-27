@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loft, damp, clamp, simplify } from './util.js';
-import { haze } from './sky.js';
+import { haze, moving } from './sky.js';
 import { cast, collide, inside, surface } from './city.js';
 import { sfx } from './audio.js';
 
@@ -15,9 +15,9 @@ const TYPES = {
 export class Combat {
   constructor(scene, fx) {
     this.scene = scene; this.fx = fx; this.drones = []; this.missiles = []; this.bolts = []; this.wave = 0; this.wait = 3; this.score = 0; this.kills = 0;
-    const N = this.N = 160; this.bm = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.09, 2.4, 4, 8).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
+    const N = this.N = 160; this.bm = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.09, 2.4, 4, 8).rotateX(Math.PI / 2), moving(new THREE.MeshBasicMaterial({ toneMapped: false })), N);
     this.bm.setColorAt(0, new THREE.Color()); this.bm.frustumCulled = false; this.bm.count = 0; scene.add(this.bm);
-    this.mm = new THREE.InstancedMesh(mergeGeometries([new THREE.CylinderGeometry(0.06, 0.07, 0.7, 10), new THREE.ConeGeometry(0.06, 0.2, 10).translate(0, 0.45, 0), new THREE.BoxGeometry(0.3, 0.14, 0.015).translate(0, -0.27, 0), new THREE.BoxGeometry(0.015, 0.14, 0.3).translate(0, -0.27, 0)].map(g => g.toNonIndexed())).rotateX(Math.PI / 2), haze(new THREE.MeshStandardMaterial({ color: '#c8ccc8', roughness: 0.4, metalness: 0.5 }), 'plain'), 32);
+    this.mm = new THREE.InstancedMesh(mergeGeometries([new THREE.CylinderGeometry(0.06, 0.07, 0.7, 10), new THREE.ConeGeometry(0.06, 0.2, 10).translate(0, 0.45, 0), new THREE.BoxGeometry(0.3, 0.14, 0.015).translate(0, -0.27, 0), new THREE.BoxGeometry(0.015, 0.14, 0.3).translate(0, -0.27, 0)].map(g => g.toNonIndexed())).rotateX(Math.PI / 2), haze(new THREE.MeshStandardMaterial({ color: '#c8ccc8', roughness: 0.4, metalness: 0.5 }), 'mover'), 32);
     this.mm.frustumCulled = false; this.mm.count = 0; scene.add(this.mm);
     // drone: a shell with three swept arms, ducted rotors and one eye
     const sec = r => r.map(([y, w, f, b]) => ({ y, w, f, b, p: 2.4 })), shell = [loft(sec([[-0.3, 0.1, 0.2, 0.2], [-0.12, 0.55, 0.75, 0.6], [0.1, 0.6, 0.85, 0.75], [0.3, 0.12, 0.2, 0.4]]), { nu: 28, nv: 14, caps: true })], dark = [], eye = [new THREE.SphereGeometry(0.2, 18, 12).translate(0, -0.02, 0.72), new THREE.BoxGeometry(0.7, 0.03, 0.03).translate(0, 0.14, 0.68)];
@@ -28,7 +28,7 @@ export class Combat {
     dark.push(new THREE.TorusGeometry(0.22, 0.05, 10, 24).translate(0, -0.02, 0.74), new THREE.CylinderGeometry(0.07, 0.07, 0.8, 10).rotateX(Math.PI / 2).translate(0, -0.32, 0.4));
     const mg = l => simplify(mergeGeometries(l.map(g => g.index ? g.toNonIndexed() : g)), 0.05);
     this.geo = [mg(shell), mg(dark), mg(eye)];
-    this.mat = [haze(new THREE.MeshStandardMaterial({ color: '#5b2f3d', roughness: 0.35, metalness: 0.6 }), 'plain'), haze(new THREE.MeshStandardMaterial({ color: '#15161a', roughness: 0.5, metalness: 0.7 }), 'plain'), haze(new THREE.MeshStandardMaterial({ color: '#000', emissive: '#ff3355', emissiveIntensity: 5 }), 'plain')];
+    this.mat = [haze(new THREE.MeshStandardMaterial({ color: '#5b2f3d', roughness: 0.35, metalness: 0.6 }), 'mover'), haze(new THREE.MeshStandardMaterial({ color: '#15161a', roughness: 0.5, metalness: 0.7 }), 'mover'), haze(new THREE.MeshStandardMaterial({ color: '#000', emissive: '#ff3355', emissiveIntensity: 5 }), 'mover')];
   }
   clear() { this.drones.forEach(d => d.g?.removeFromParent()); this.drones = []; this.missiles = []; this.bolts = []; this.wave = 0; this.wait = 3; this.score = 0; this.kills = 0; }
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WEAK } from './weak.js';
 import { U, haze } from './sky.js';
 import { GLSL_NOISE, smooth } from './util.js';
 
@@ -57,7 +58,7 @@ class Trail {
 export class FX {
   constructor(scene) {
     this.scene = scene; this.glow = new Points(scene, 2600, true); this.smoke = new Points(scene, 2200, false); this.trails = [new Trail(scene), new Trail(scene)];
-    this.lights = [0, 1, 2].map(() => { const l = new THREE.PointLight('#fff', 0, 160, 1.6); l.layers.enable(1); scene.add(l); return l; }); this.li = 0; this.shake = 0;
+    this.lights = [0, 1, 2].map(i => { const l = new THREE.PointLight('#fff', 0, 160, 1.6); l.layers.enable(1); if (!i || !WEAK) scene.add(l); return l; }); this.li = 0; this.shake = 0;
     this.rings = Array.from({ length: 14 }, () => { const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ uniforms: { uT: { value: 1 }, uCol: { value: new THREE.Color() } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, vertexShader: 'varying vec2 vU; void main(){ vU=uv*2.-1.; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'varying vec2 vU; uniform float uT; uniform vec3 uCol; void main(){ float d=length(vU); float r=smoothstep(.62,.93,d)*smoothstep(1.,.95,d); gl_FragColor=vec4(uCol*r*(1.-uT)*(1.-uT),1.); }' })); m.visible = false; m.renderOrder = 9; scene.add(m); return m; }); this.ri = 0;
     // scorch marks
     const g = new THREE.PlaneGeometry(1, 1); this.dn = 150; this.di = 0; this.owner = []; this.heat = new Float32Array(this.dn);
@@ -138,7 +139,7 @@ export class FX {
   beam(a, b, col, pow, set = this.beams, dim = 1) {
     for (const [i, m] of set.entries()) { m.visible = pow > 0.02; if (!m.visible) continue; const L = a.distanceTo(b); m.position.copy(a); m.lookAt(b); const r = m.userData.r * pow * (1 + 0.05 * Math.sin(U.uTime.value * 27)); m.scale.set(r, r, L); m.material.uniforms.uL.value = L; m.material.uniforms.uCol.value.copy(col).multiplyScalar((i ? 0.7 : 1) * dim).addScalar(i ? 0 : 1.8 * dim); }
   }
-  light(p, col, I) { const l = this.lights[this.li = (this.li + 1) % 3]; l.position.copy(p); l.color.set(col); l.intensity = I; }
+  light(p, col, I) { const l = this.lights[this.li = WEAK ? 0 : (this.li + 1) % 3]; l.position.copy(p); l.color.set(col); l.intensity = I; }
   ring(p, dir, size, life, col, k = 1) { const m = this.rings[this.ri = (this.ri + 1) % this.rings.length]; m.position.copy(p); m.lookAt(p.clone().add(dir)); m.userData = { t: 0, life, size }; m.material.uniforms.uCol.value.set(col).multiplyScalar(k); m.visible = true; }
   decal(p, n, size, heat = 1, owner = null) { // heat -1 draws cracked ground instead of a scorch mark
     const o = new THREE.Object3D(); o.position.copy(p).addScaledVector(n, 0.06); o.lookAt(o.position.clone().add(n)); o.rotateZ(Math.random() * 6); o.scale.setScalar(size); o.updateMatrix();

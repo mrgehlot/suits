@@ -41,9 +41,9 @@ export async function makePerson() {
   }
   spot('core', chest, ...R.core);
 
-  const std = o => new THREE.MeshStandardMaterial(o), cards = map => haze(std({ map, roughness: 0.62, side: THREE.DoubleSide, alphaTest: 0.35, transparent: false }), 'plain');
+  const std = o => new THREE.MeshStandardMaterial(o), cards = map => haze(std({ map, roughness: 0.62, side: THREE.DoubleSide, alphaTest: 0.35, transparent: false }), 'mover');
   const skin = flesh(new THREE.MeshPhysicalMaterial({ map: tex.skin, roughness: 0.52, specularIntensity: 0.55, clearcoat: 0.08, clearcoatRoughness: 0.5 }));
-  const M = { face: skin, skin, cloth: cloth(std({ map: tex.cloth, normalMap: tex.folds, normalScale: new THREE.Vector2(0.9, 0.9), roughness: 0.88 })), shoe: haze(std({ map: tex.shoe, roughness: 0.5 }), 'plain'), hair: cards(tex.hair), brow: cards(tex.brow), lash: cards(tex.lash), eye: haze(new THREE.MeshPhysicalMaterial({ map: tex.eye, roughness: 0.2, clearcoat: 0.45, clearcoatRoughness: 0.03 }), 'plain') };
+  const M = { face: skin, skin, cloth: cloth(std({ map: tex.cloth, normalMap: tex.folds, normalScale: new THREE.Vector2(0.9, 0.9), roughness: 0.88 })), shoe: haze(std({ map: tex.shoe, roughness: 0.5 }), 'mover'), hair: cards(tex.hair), brow: cards(tex.brow), lash: cards(tex.lash), eye: haze(new THREE.MeshPhysicalMaterial({ map: tex.eye, roughness: 0.2, clearcoat: 0.45, clearcoatRoughness: 0.03 }), 'mover') };
   M.hair.color.set('#8a7060'); M.brow.color.set('#5a463a'); M.brow.alphaTest = 0.02; M.brow.transparent = true; M.brow.depthWrite = false; M.lash.color.set('#1a1412'); M.lash.alphaTest = 0.02; M.lash.transparent = true; M.lash.depthWrite = false; me.skins = M;
   new Set(Object.values(M)).forEach(slim); me.thin = (n, v) => { const i = data.joints.indexOf(n); if (i >= 0) THIN.value[i] = v; }; me.loose = () => { THIN.value.fill(0); me.fit(null); };
   /* Inside a suit his joints move to the suit's own, so that arms, legs and head sit in the middle of the armour. `k` gives the share for a joint. */
@@ -59,7 +59,7 @@ export async function makePerson() {
 
   /* The reactor: an eight-pointed lodestar behind glass in a brass ring, set into the chest. */
   { const o = me.star = new THREE.Group(); o.position.set(...R.core); o.position.z -= 0.004; o.rotation.x = R.coreTilt; chest.add(o); const add = (g, m) => { const q = new THREE.Mesh(g, m); q.castShadow = false; o.add(q); return q; };
-    const metal = haze(std({ color: '#b99258', roughness: 0.28, metalness: 1 }), 'plain'), dark = haze(std({ color: '#15181a', roughness: 0.4, metalness: 0.7 }), 'plain'), lit = me.lit = haze(std({ color: '#050505', roughness: 0.25, emissive: '#fff', emissiveIntensity: 3 }), 'plain'), soft = me.soft = haze(std({ color: '#050505', roughness: 0.3, emissive: '#fff', emissiveIntensity: 0.6 }), 'plain');
+    const metal = haze(std({ color: '#b99258', roughness: 0.28, metalness: 1 }), 'mover'), dark = haze(std({ color: '#15181a', roughness: 0.4, metalness: 0.7 }), 'mover'), lit = me.lit = haze(std({ color: '#050505', roughness: 0.25, emissive: '#fff', emissiveIntensity: 3 }), 'mover'), soft = me.soft = haze(std({ color: '#050505', roughness: 0.3, emissive: '#fff', emissiveIntensity: 0.6 }), 'mover');
     add(new THREE.CylinderGeometry(0.044, 0.05, 0.022, 40).rotateX(Math.PI / 2), dark); add(new THREE.TorusGeometry(0.0435, 0.0042, 10, 48).translate(0, 0, 0.011), metal); add(new THREE.CircleGeometry(0.04, 40).translate(0, 0, 0.0112), soft); add(new THREE.TorusGeometry(0.0335, 0.0012, 6, 48).translate(0, 0, 0.0122), lit);
     const s = new THREE.Shape(); for (let i = 0; i <= 16; i++) { const a = i * Math.PI / 8, r = i % 2 ? 0.0095 : i % 4 ? 0.019 : 0.031; i ? s.lineTo(Math.sin(a) * r, Math.cos(a) * r) : s.moveTo(0, r); } add(new THREE.ShapeGeometry(s).translate(0, 0, 0.0126), lit);
     for (let i = 0; i < 8; i++) { const a = (i + 0.5) * Math.PI / 4; add(new THREE.BoxGeometry(0.0036, 0.009, 0.004).translate(0, 0.0385, 0.0125).rotateZ(a), metal); }

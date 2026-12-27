@@ -4,12 +4,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { simplify, smooth, clamp } from './util.js';
+import { CITY } from './place.js';
 
 export const GONE = { manta: 'Manta', basalt: 'Basalt', firecrest: 'Firecrest', nightshade: 'Nightshade' }; // suits taken out of the game that still have times on the board
 const PILOTS = { abhishek: { name: 'Abhishek', col: '#7df2d6' }, akash: { name: 'Akash', col: '#ffb45e' }, devansh: { name: 'Devansh', col: '#c39bff' } };
-const COURSE = 'loop1', KEY = 'stormglass-race'; // give the course a new name when its rings move, so old times do not stay on the board
-/* Off the deck, down into a street, out over the bay, under the bridge, back up another street and over the top of the tower. */
-const RINGS = [[0, 300, 220], [55, 165, 440], [55, 62, 660], [55, 40, 880], [50, 26, 1110], [-330, 14, 1300], [-520, 50, 1130], [-495, 62, 880], [-495, 48, 620], [-495, 130, 330], [-400, 220, 60], [-190, 320, -170], [110, 450, -120], [0, 505, 40]];
+const { id: COURSE, rings: RINGS } = CITY.race, OLD = 'stormglass-race', KEY = OLD + '-' + COURSE; // each city's course has a board of its own
 const NUMBERS = ['speed', 'top', 'armour', 'missiles', 'blast', 'turn', 'beamK', 'drain'];
 const RATE = 10, LONGEST = 300, R = 13.5, N = 7;  // ghost samples a second, seconds recorded, ring radius, numbers in a sample
 const $ = id => document.getElementById(id), sec = t => t < 60 ? `${t.toFixed(2)} s` : `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
@@ -28,7 +27,7 @@ const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), seg = new THREE.
 export class Race {
   constructor(kit) {
     const { scene, me, suit, G, fx, sfx, note, touch, SUITS, launch } = kit; Object.assign(this, { kit, scene, me, suit, G, fx, sfx, note, touch, launch, suits: SUITS }); this.gates = this.rings(); this.runs = {}; this.shared = {}; this.net = 'wait'; this.busy = {}; this.pilot = null; this.rival = 'best'; this.time = 0; this.next = 0; this.running = false; this.flash = null; this.track = null;
-    try { const d = JSON.parse(localStorage.getItem(KEY) || '{}'); if (PILOTS[d.pilot]) this.pilot = d.pilot; if (PILOTS[d.rival] || d.rival === 'none') this.rival = d.rival; if (d.course === COURSE) for (const p in PILOTS) { const r = valid(d.runs?.[p], this.gates.length); if (r) this.runs[p] = r; } } catch {}
+    try { const d = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(OLD) || '{}'); if (PILOTS[d.pilot]) this.pilot = d.pilot; if (PILOTS[d.rival] || d.rival === 'none') this.rival = d.rival; if (d.course === COURSE) for (const p in PILOTS) { const r = valid(d.runs?.[p], this.gates.length); if (r) this.runs[p] = r; } } catch {}
     this.mat = new THREE.ShaderMaterial({ uniforms: { uCol: { value: new THREE.Color() }, uK: { value: 1 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       vertexShader: 'varying vec3 vN,vV; void main(){ vec4 m=modelViewMatrix*vec4(position,1.); vN=normalMatrix*normal; vV=-m.xyz; gl_Position=projectionMatrix*m; }',
       fragmentShader: 'varying vec3 vN,vV; uniform vec3 uCol; uniform float uK; void main(){ float d=length(vV), f=1.-abs(dot(normalize(vN),vV/d)); gl_FragColor=vec4(uCol*(.1+1.5*f*f)*uK*smoothstep(2.5,8.,d),1.); }' });

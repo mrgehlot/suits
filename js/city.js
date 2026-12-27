@@ -1,18 +1,21 @@
 import * as THREE from 'three';
+import { WEAK } from './weak.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { rng, noise, fbm, smooth, clamp, lerp, loft, GLSL_NOISE } from './util.js';
 import { haze, U, GLSL_SKY, STATIC, MIRROR } from './sky.js';
 import { buildTower } from './tower.js';
 import { trees, tufts } from './green.js';
 import { Dress, roofShape, skin as dressSkin } from './dress.js';
+import { CITY, MAP } from './place.js';
+import { WALLS, alter } from './look-india.js';
 import { MID, KIND, PLAN, BED, NORTH, P, bridged, coast, crosses, old, plan, quarter, RIVER, riverX, setKind, shore, street, town } from './metro.js';
 import { Sight } from './sight.js';
-import { NY } from './place.js';
 import { Skyline, GLSL_TOPS } from './skyline.js';
 
 export const SEA = -5; export { P }; // sea level; the plan of the town is in metro.js
-const ny = NY ? await import('./newyork.js') : null; // the real Manhattan instead of the game's own city: the same City, other ground, streets and houses
+const ny = await import('./newyork.js'); // the real town: ground, streets and houses. Without it City builds the game's first, invented city, which is no longer offered
 const streetAt = ny ? ny.street : street, bridgedAt = ny ? () => false : bridged; export { streetAt as street, bridgedAt as bridged, ny };
+export const dry = ny ? (x, z) => !ny.wet(x, z) : (x, z) => surface(x, z) === 0, hill = ny ? ny.hill : () => 0, lie = ny ? ny.lie : (q, x, z, yaw) => q.setFromAxisAngle(UPWARD, yaw); const UPWARD = new THREE.Vector3(0, 1, 0); // land or water; how high the land is; standing on it
 export const DECK = { y: 330, z0: 27, z1: 55, w: 10 };
 const LAND = 11000;
 
@@ -173,7 +176,7 @@ function facade(inst, plain = false, wall = false) { // wall: each copy is one f
           vec2 q=abs(N.y)>.6?vL.xz:vec2(vL.x+vL.z,vL.y); float n=fbm(q*.35+seed*40.);
           diffuseColor.rgb=mix(vec3(.15,.155,.16),vec3(.30,.29,.27),n)*(.75+.4*seed);
           float seen_=1.-smoothstep(140.,420.,dist); vec2 px=fwidth(q); float pq=max(px.x,px.y);
-          if(abs(N.y)>.6&&st<6.5){ vec4 t=surf(5.,q,5.); diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.13,.13,.135),vec3(.25,.235,.21),step(.5,seed))*(.25+1.6*t.r)*(.8+.4*n),seen_); gRough=mix(.9,t.a,seen_); gRel=-(t.gb*2.-1.)*.8*(1.-smoothstep(40.,120.,dist));
+          if(abs(N.y)>.6&&st<6.5){ vec4 t=surf(5.,q,5.); diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.13,.13,.135),vec3(.25,.235,.21),step(.5,seed))*(.25+1.6*min(t.r,.55))*(.75+.5*n),seen_); gRough=mix(.9,max(t.a,.8),seen_); gRel=-clamp(t.gb*2.-1.,-.3,.3)*.8*(1.-smoothstep(40.,120.,dist));
             float ed=min(vS.x*.5-abs(vL.x),vS.y*.5-abs(vL.z)); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.30,.29,.275)*(.8+.3*n),1.-smoothstep(.55-pq*.5,.55+pq*.5,ed)); diffuseColor.rgb*=1.-.5*smoothstep(.5-pq,.6,ed)*(1.-smoothstep(.6,1.5,ed)); } // coping along the edge, and the dirt beside it
           else if(st<4.5){ vec4 t=surf(4.,q,4.); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.40,.37,.33)*(.7+.45*fract(seed*7.3))*(.4+1.2*t.r),seen_); }
           if(st>6.5){ vec3 mc=mix(vec3(.42,.43,.43),vec3(.30,.33,.33),step(.5,fract(seed*5.)))*(.75+.4*n); gRough=.5; float k=1.-smoothstep(.12,.45,pq);
@@ -198,10 +201,10 @@ function facade(inst, plain = false, wall = false) { // wall: each copy is one f
           float win=mix(open*e2.x*e2.y,avg,far);
           float lobby=step(v,5.5)*step(vHazeW.y,5.6), hw_=(abs(N.x)>.5?vS.y:vS.x)*.5, grp=floor((u/4.6+.5)*.5), fits=step(abs((2.*grp+.5)*4.6)+4.62,hw_); vec2 shop=vec2(fract((u/4.6+.5)*.5),v/5.5); if(lobby>.5){ vec2 sg=vec2(u/4.6+.5,v/5.5), sq=fract(sg), sf=max(fwidth(sg),1e-4); float sb=1.-smoothstep(.25,.7,max(sf.x,sf.y));
             float pane=smoothstep(.07-sf.x,.07+sf.x,sq.x)*smoothstep(.07-sf.x,.07+sf.x,1.-sq.x)*smoothstep(.08-sf.y,.08+sf.y,sq.y)*(1.-smoothstep(.70-sf.y,.70+sf.y,sq.y)); float dw=.35*sf.x+.006, doorway=step(1.,floor(shop.x*2.)); pane*=1.-doorway*(1.-smoothstep(dw,dw+sf.x,abs(sq.x-.5)))*.9; pane*=1.-(1.-doorway)*step(sq.y,.15)*.95; pane*=1.-(1.-smoothstep(.006,.006+sf.y,abs(sq.y-.50)))*.9; win=mix(.42,pane,sb)*fits; jamb=0.; inShade=0.; id=vec2(floor(sg.x),0.); }
-          vec3 wall=st<.5?vec3(.20,.22,.24):st<1.5?mix(vec3(.46,.40,.34),vec3(.36,.22,.17),step(.55,seed)):st<2.5?vec3(.55,.54,.51):st<3.5?vec3(.42,.38,.33):vec3(.62,.64,.64);
+          vec3 wall=st<.5?vec3(.20,.22,.24):st<1.5?mix(mix(vec3(.62,.52,.38),vec3(.66,.62,.54),step(.28,seed)),mix(vec3(.40,.18,.12),vec3(.47,.29,.19),step(.8,seed)),step(.55,seed)):st<2.5?vec3(.68,.66,.61):st<3.5?mix(vec3(.60,.50,.37),vec3(.64,.62,.57),step(.5,fract(seed*5.1))):vec3(.70,.72,.72);
           wall*=.72+.45*fract(seed*7.3); wall*=.86+.22*fbm(vec2(u*.25,v*.05)+seed*30.);
           float close_=1.-smoothstep(130.,340.,dist);
-          if(close_>0.&&st>.5&&st<5.5){ vec4 t=st<1.5?(seed>.55?surf(3.,vec2(u,v),2.45):surf(4.,vec2(u,v),6.)):st<2.5?surf(4.,vec2(u,v)+seed*9.,5.):surf(6.,vec2(u,v),3.2); wall*=mix(1.,.24+1.52*t.r,close_); gRel=-(t.gb*2.-1.)*.75*(1.-smoothstep(40.,130.,dist)); }
+          if(close_>0.&&st>.5&&st<5.5){ vec4 t=st<1.5?(seed>.55?surf(3.,vec2(u,v),2.45):surf(4.,vec2(u,v),6.)):st<2.5?surf(4.,vec2(u,v)+seed*9.,5.):surf(6.,vec2(u,v),3.2); wall*=mix(1.,.24+1.52*t.r,close_); gRel=-clamp(t.gb*2.-1.,-.4,.4)*.75*(1.-smoothstep(40.,130.,dist)); }
           float streak=texture2D(uNoise,vec2(u*.11+seed,v*.004)).r; wall*=1.-.34*smoothstep(.45,.75,streak)*smoothstep(.0,.6,fract(v/fh+.5))*smoothstep(1.,.75,fract(v/fh+.5))*step(.5,st)*(1.-far); // rain runs down from the sills
           wall*=1.-.30*thin(fract(v/fh+.5)-.52,.035,fw.y)*(1.-far); // the joint between two floors
           wall*=1.-.13*smoothstep(.3,.8,fbm(vec2(u*.5,v*.34)+seed*9.))*step(.5,st)*(1.-step(5.5,st)); // weathering in soft patches
@@ -257,8 +260,14 @@ function facade(inst, plain = false, wall = false) { // wall: each copy is one f
       .replace('#include <normal_fragment_maps>', `if(gGlass>.5){ float near_=1.-smoothstep(120.,420.,length(cameraPosition-vHazeW)); vec2 c=floor(vec2(dot(vL.xz,vec2(1.)),vL.y)/vec2(3.2,4.)); normal=normalize(normal+(vec3(h21(c),h21(c+9.),0.)-vec3(.5,.5,0.))*.022*near_); }
       else if(abs(gRel.x)+abs(gRel.y)>0.){ vec3 up_=abs(normalize(vWN).y)>.6?vec3(0.,0.,1.):vec3(0.,1.,0.);  normal=normalize(normal-(viewMatrix*vec4(gTan*gRel.x+up_*gRel.y,0.)).xyz); }`)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=gEmit;');
-    if (wall) for (const [a, b] of [['lobby=step(v,5.5)*step(vHazeW.y,5.6)', 'lobby=step(v,5.5)*step(vHazeW.y,5.6)*step(vB.y-st,.2)'], ['win=mix(open*e2.x*e2.y,avg,far);', 'win=mix(open*e2.x*e2.y,avg,far); if(vB.y-st>.2){ win=0.; jamb=0.; inShade=0.; open=0.; }']]) { if (!f.includes(a)) console.warn('facade: missing', a); f = f.replace(a, b); } // walls against a neighbour have no windows
-    if (plain) for (const [a, b] of [['close_=1.-smoothstep(130.,340.,dist)', 'close_=0.'], ['lobby=step(v,5.5)*step(vHazeW.y,5.6)', 'lobby=0.'], ['if(lobby>.5){ vec2 sg', 'if(false){ vec2 sg'], ['if(lobby>.5){ vec2 sd', 'if(false){ vec2 sd'], ['streak=texture2D(uNoise,vec2(u*.11+seed,v*.004)).r', 'streak=.45'], ['if(st>.5&&st<5.5&&lobby<.5&&far<1.)', 'if(false)'], ['if(far<.95&&dist<420.)', 'if(false)'], ['jamb=open*(1.-e2.x*e2.y)*(1.-far)', 'jamb=0.'], ['inShade=open*(1.-e3.x*e3.y)*step(0.,sl.z)*(1.-far)', 'inShade=0.'], ['seen_=1.-smoothstep(140.,420.,dist)', 'seen_=0.']]) { if (!f.includes(a)) console.warn('facade: missing', a); f = f.replaceAll(a, b); } // beyond 640 m none of this can be made out
+    if (wall && !plain && CITY.india) f = alter(f, WALLS(MAP));
+    else if (wall) for (const [a, b] of [['lobby=step(v,5.5)*step(vHazeW.y,5.6)', 'lobby=step(v,5.5)*step(vHazeW.y,5.6)*step(vB.y-st,.2)'], ['win=mix(open*e2.x*e2.y,avg,far);', 'win=mix(open*e2.x*e2.y,avg,far); if(vB.y-st>.2){ win=0.; jamb=0.; inShade=0.; open=0.; }']]) { if (!f.includes(a)) console.warn('facade: missing', a); f = f.replace(a, b); } // walls against a neighbour have no windows
+    if (wall) { const at = 'float close_=1.-smoothstep(130.,340.,dist);', at2 = 'float r=h21(id+seed*91.7)'; for (const a of [at, at2]) if (!f.includes(a)) console.warn('facade: missing', a); // the colour the map gives this building
+      f = f.replace(at, 'vec3 own_=vec3(0.); if(vB.z>.5){ float q_=mod(vB.z,65536.)-1.; own_=clamp(pow(vec3(floor(q_/1024.),mod(floor(q_/32.),32.),mod(q_,32.))/31.,vec3(2.2)),.025,.78); wall=own_*(st>.5&&st<5.5?1.12:.9)*(.88+.24*fbm(vec2(u*.25,v*.05)+seed*30.)); }\n' + at).replace(at2, 'if(vB.z>.5) glass=mix(glass,own_*.55+.02,st<.5||st>5.5?.6:.12);\n' + at2); }
+    if (wall && CITY.india && !plain) f = alter(f, [['win=mix(open*e2.x*e2.y,avg,far);', 'win=mix(open*e2.x*e2.y,avg,far); if(vB.y-st>.2){ win=0.; jamb=0.; inShade=0.; open=0.; }']]);
+    if (wall && CITY.hills) f = f.replaceAll('step(vHazeW.y,5.6)', 'step(0.,v)').replaceAll('if(vB.y-st>.2){', 'if(vB.y-st>.2||v<0.){'); // on a hill v alone says how far up a wall is; below 0 the wall is a plain base
+    if (plain) for (const [a, b] of [['close_=1.-smoothstep(130.,340.,dist)', 'close_=0.'], [wall && CITY.hills ? 'lobby=step(v,5.5)*step(0.,v)' : 'lobby=step(v,5.5)*step(vHazeW.y,5.6)', 'lobby=0.'], ['if(lobby>.5){ vec2 sg', 'if(false){ vec2 sg'], ['if(lobby>.5){ vec2 sd', 'if(false){ vec2 sd'], ['streak=texture2D(uNoise,vec2(u*.11+seed,v*.004)).r', 'streak=.45'], ['if(st>.5&&st<5.5&&lobby<.5&&far<1.)', 'if(false)'], ['if(far<.95&&dist<420.)', 'if(false)'], ['jamb=open*(1.-e2.x*e2.y)*(1.-far)', 'jamb=0.'], ['inShade=open*(1.-e3.x*e3.y)*step(0.,sl.z)*(1.-far)', 'inShade=0.'], ['seen_=1.-smoothstep(140.,420.,dist)', 'seen_=0.']]) { if (!f.includes(a)) console.warn('facade: missing', a); f = f.replaceAll(a, b); } // beyond 640 m none of this can be made out
+    if (WEAK) f = f.replaceAll('dist<420.', 'dist<60.').replaceAll('smoothstep(130.,340.,dist)', 'smoothstep(50.,130.,dist)').replaceAll('smoothstep(140.,420.,dist)', 'smoothstep(60.,160.,dist)');
     // the glass wants its colour as reflectance, so lift the metal tint
     sh.fragmentShader = f.replace('#include <lights_physical_fragment>', 'diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.42,.52,.56),.45*gGlass);\n#include <lights_physical_fragment>');
   });
@@ -270,7 +279,7 @@ const WETLOOK = /* glsl */`if(gWetK>.004){ vec3 V=cameraPosition-vHazeW; float L
           float F=.045+.955*pow(1.-clamp(dot(N,V),0.,1.),mix(4.,4.6,gPud)); F*=mix(.55,1.,gPud); vec3 rf=reflect(-V,N); rf.y=abs(rf.y);
           vec3 wall=uHorizon*.16+vec3(1.,.72,.42)*.05*uNight, seen=mix(wall,skyBase(rf),smoothstep(.12,.62,rf.y)); // without the real reflection: sky above, dim walls lower down
           if(uStreetK>.01){ vec3 at=vHazeW+vec3(sl.x,0.,sl.y)*min(L*.35,6.); vec4 q=uStreetM*vec4(at,1.); vec2 u=q.xy/q.w; float lod=ro*5.; vec2 st=vec2(0.,ro*.055); // rough water draws lights out into long upright streaks
-            vec3 m=textureLod(uStreet,u,lod).rgb*.34+textureLod(uStreet,u+st,lod+.6).rgb*.22+textureLod(uStreet,u-st,lod+.6).rgb*.22+textureLod(uStreet,u+st*2.1,lod+1.2).rgb*.11+textureLod(uStreet,u-st*2.1,lod+1.2).rgb*.11; seen=mix(seen,min(m,vec3(7.)),uStreetK); }
+            vec3 m=textureLod(uStreet,u,lod).rgb*.34+textureLod(uStreet,u+st,lod+.6).rgb*.22+textureLod(uStreet,u-st,lod+.6).rgb*.22+textureLod(uStreet,u+st*2.1,lod+1.2).rgb*.11+textureLod(uStreet,u-st*2.1,lod+1.2).rgb*.11; seen=mix(seen,min(m,vec3(7.)),uStreetK*(1.-smoothstep(.1,.6,vHazeW.y))); }
           seen+=vec3(1.,.70,.40)*4.6*smoothstep(.2,.6,uNight)*lampShine(vHazeW,rf,ro)*smoothstep(.2,.6,gWetK/max(uWet,.01)); // none on grass: no lamps stand inside the parks
           outgoingLight=mix(outgoingLight,seen,clamp(F*gWetK,0.,1.)); }
           #include <opaque_fragment>`;
@@ -344,9 +353,9 @@ export class City {
             vec2 f=abs(fract(w.xz/${P}.)-.5)*${P}.; float a=min(f.x,f.y), b=max(f.x,f.y); vec2 fw=fwidth(w.xz); float px=max(fw.x,fw.y);
             float blur=smoothstep(.4,3.,px);
             float road=1.-smoothstep(9.-px*.5,9.+px*.5,a);
-            vec4 ta=surf2(0.,w.xz,5.5); vec3 asph=vec3(.062,.063,.066)*(.35+1.5*ta.r)*(.85+.3*n); float worn=smoothstep(.62,.36,ta.r+(n2-.5)*.5);
+            vec4 ta=surf2(0.,w.xz,5.5); vec3 asph=vec3(.112,.110,.108)*(.35+1.5*ta.r)*(.85+.3*n); float worn=smoothstep(.62,.36,ta.r+(n2-.5)*.5);
             float along=f.x<f.y?w.z:w.x; float cross_=step(b,13.);
-            float dash=mix(smoothstep(-.02,.02,abs(fract(along/9.)-.5)-.25),.5,smoothstep(1.5,5.,px)), line=thin(a-.35,.36,px)+thin(a-4.6,.26,px)*dash;
+            float dash=mix(smoothstep(-.02,.02,abs(fract(along/9.)-.5)-.25),.5,smoothstep(1.5,5.,px)), line=thin(a-.35,.36,px)+thin(a-6.75,.12,px)*(.35+.3*dash);
             float zeb=step(9.8,b)*step(b,12.6)*mix(smoothstep(-.03-px*.7,.03+px*.7,abs(fract(a/1.5)-.5)-.25),.5,smoothstep(.4,1.,px));
             float lane=abs(abs(a-2.4)-.9); asph*=1.-.16*(1.-smoothstep(.0,.5,lane))*(1.-blur)-.2*(1.-smoothstep(.0,.55,abs(a-2.4)))*smoothstep(.45,.7,n2)*(1.-blur); // wheel tracks and oil
             asph=mix(asph,vec3(.55,.49,.30),clamp(line*(1.-step(b,13.)),0.,1.)*.8*(1.-.55*worn));
@@ -365,7 +374,7 @@ export class City {
             float isW=(1.-step(13.5,a))*(1.-open_); vec4 tx=mix(mix(tl,mix(tg,ta,path),park),tp,isW); gs=mix((tx.gb*2.-1.)*mix(.8,1.2,park*(1.-path)*(1.-isW)),gs,road); gR0=mix(tx.a,gR0,road);
             vec3 town=mix(lot,walk,isW); town=mix(town,asph,road); town*=1.-.45*(1.-smoothstep(.0,.42,abs(a-8.78)))*(1.-blur*.6)*(1.-open_); // dirt gathers in the gutter
             float lamp=exp(-pow(length(vec2(a-10.,(fract(along/28.)-.5)*28.))/8.,2.));
-            gE=vec3(1.,.63,.32)*lamp*uNight*.10*(1.-blur*.5)*(1.-open_);
+            gE=vec3(1.,.63,.32)*lamp*uNight*.17*(1.-blur*.5)*(1.-open_);
             float k=smoothstep(.40,.56,inT); c=mix(c,town,k); gE*=k; // damp patches on the road shine and mirror the sky
             float damp_=smoothstep(.50,.72,fbm(w.xz*.06+31.))*road; c*=1.-.22*damp_*k; gR=mix(.95,mix(gR0,.30,damp_),k); gSl=gs*k*(1.-damp_*.85)*(1.-smoothstep(60.,170.,L_));
             if(uWet>.01){ // water stands in the hollows, along the gutters and in the wheel tracks; grass drinks it
@@ -556,7 +565,7 @@ export class City {
   /* Traffic lights that keep the same clock as the cars, and things to sit on and trip over. */
   street(given) {
     const paint = (g, c) => { g = g.index ? g.toNonIndexed() : g; g.deleteAttribute('uv'); const n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) a.set(c, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; }, bx = (w, h, d, x, y, z, c) => paint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), c);
-    const steel = [0.05, 0.06, 0.06], lamp = (y, c) => paint(new THREE.CylinderGeometry(0.13, 0.13, 0.06, 12).rotateX(Math.PI / 2).translate(-3.6, y, 0.2), c);
+    const steel = CITY.india ? [0.42, 0.42, 0.40] : [0.05, 0.06, 0.06], lamp = (y, c) => paint(new THREE.CylinderGeometry(0.13, 0.13, 0.06, 12).rotateX(Math.PI / 2).translate(-3.6, y, 0.2), c);
     const sig = mergeGeometries([paint(new THREE.CylinderGeometry(0.08, 0.12, 6.2, 8).translate(0, 3.1, 0), steel), bx(3.8, 0.1, 0.1, -1.9, 6.1, 0, steel), bx(0.42, 1.25, 0.3, -3.6, 5.7, 0, [0.02, 0.02, 0.02]), lamp(6.08, [9, 0, 0]), lamp(5.7, [0, 9, 0]), lamp(5.32, [0, 0, 9])]);
     const M = given || [[], []], B = [], o = new THREE.Object3D(), r = rng(12), dry = (x, z) => street(x, z, 60);
     if (!given) for (let i = -40; i < 40; i++) for (let j = -48; j < 14; j++) { const x = (i + 0.5) * P, z = (j + 0.5) * P; if (!dry(x, z) || !street(x + 60, z) || !street(x - 60, z) || !street(x, z + 60, 20) || !street(x, z - 60)) continue; for (const [dx, dz] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) { o.position.set(x + dx * 11.6 - dz * 9.7, 0, z + dz * 11.6 + dx * 9.7); o.rotation.set(0, Math.atan2(-dx, -dz), 0); o.updateMatrix(); M[dz ? 1 : 0].push(o.matrix.clone()); } }

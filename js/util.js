@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WEAK } from './weak.js';
 
 export const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 export const lerp = (a, b, t) => a + (b - a) * t;
@@ -65,7 +66,7 @@ uniform highp sampler2DArray uSurf; uniform float uBias;
 /* m: metres along the surface, size: metres the picture covers. */
 vec4 surf(float l,vec2 m,float size){ return texture(uSurf,vec3(m/size,l),uBias); }
 /* The same without an obvious repeat: two sizes, mixed by soft patches. */
-vec4 surf2(float l,vec2 m,float size){ return mix(surf(l,m,size),surf(l,mat2(.8,.6,-.6,.8)*m+7.3,size*1.37),smoothstep(.38,.62,texture2D(uNoise,m*.0031).r)); }
+${WEAK ? 'vec4 surf2(float l,vec2 m,float size){ return surf(l,m,size); }' : `vec4 surf2(float l,vec2 m,float size){ return mix(surf(l,m,size),surf(l,mat2(.8,.6,-.6,.8)*m+7.3,size*1.37),smoothstep(.38,.62,texture2D(uNoise,m*.0031).r)); }`}
 `;
 
 /* A lighter copy of a mesh: points closer together than `cell` become one, and triangles that vanish are dropped. */

@@ -44,20 +44,23 @@ const leafMat = () => haze(new THREE.MeshStandardMaterial({ roughness: 0.78, sid
       else if(vA.x>1.5){ float n=fbm(vHazeW.xz*.9+vHazeW.y*.7); diffuseColor.rgb=mix(vec3(.022,.045,.010),vec3(.115,.165,.038),n)*vA.y*tone*1.3; }
       else { float n=surf(7.,vec2(atan(vO.z,vO.x)*.35,vO.y),1.6).r; diffuseColor.rgb=vec3(.20,.155,.115)*(.3+1.4*n)*vA.y; } }`)
     .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nif(gLf>.5) normal=normalize(vNormal);')
-    .replace('#include <emissivemap_fragment>', `{ vec3 V=normalize(cameraPosition-vHazeW); float t=pow(max(dot(-V,uSunDir),0.),3.)*.9+.12; if(gLf>.5) totalEmissiveRadiance+=diffuseColor.rgb*vec3(1.25,1.35,.45)*uSunCol*t*(uNight>.8?.1:1.)*citySun(); }`); // leaves let the sun through
+    .replace('#include <emissivemap_fragment>', `{ vec3 V=normalize(cameraPosition-vHazeW); float t=pow(max(dot(-V,uSunDir),0.),3.)*.9+.12; if(gLf>.5&&vHazeW.y<14.) totalEmissiveRadiance+=diffuseColor.rgb*vec3(1.,.66,.36)*.13*uNight; if(gLf>.5) totalEmissiveRadiance+=diffuseColor.rgb*vec3(1.25,1.35,.45)*uSunCol*t*(uNight>.8?.1:1.)*citySun(); }`); // leaves let the sun through
 });
 
 export function trees(city, P, height, given, street = own) { // given: [x, z] of every tree, when they are known
   const r = city.r, r2 = rng(303), M = [], o = new THREE.Object3D(), put = (x, y, z, s) => { o.position.set(x, y, z); o.rotation.y = r() * 6; o.scale.setScalar(s); o.updateMatrix(); M.push(o.matrix.clone()); };
   const N = { big: 30, bank: 13, home: 7 }, W = { big: 108, bank: 84, home: 78 }; // inside the big park trees run on across the blocks
-  if (given) for (const [x, z] of given) put(x, 0, z, (street(x, z) ? 0.6 : 0.95) + r() * 0.7); else {
+  if (given) for (const [x, z] of given) put(x, Math.max(0, height(x, z)), z, (street(x, z) ? 0.6 : 0.95) + r() * 0.7); else {
   for (const [x, z, use, turn] of city.parks) for (let i = 0; i < (N[use] ?? 34); i++) { const w = W[use] ?? 80, u = (r() - 0.5) * w, v = (r() - 0.5) * (use === 'home' ? 26 : w), a = x + (turn ? v : u), b = z + (turn ? u : v); if (!use || use === 'park' || shore(a, b) > 18 && b < coast(a) - 20) put(a, 0, b, (use === 'home' ? 0.6 : 0.8) + r() * 0.9); }
   for (let i = 0; i < 9000; i++) { const line = (Math.floor(r() * 82) - 40.5) * P + (r() < 0.5 ? 9.9 : -9.9), b = -5000 + r() * 6500, ax = r() < 0.5, x = ax ? line : b + 1700, z = ax ? b : line; if (Math.abs(Math.abs((((ax ? z : x) / P) % 1 + 1) % 1 - 0.5)) > 0.12 && street(x, z)) put(x, 0, z, 0.6 + r() * 0.35); }
+  for (let i = -17; i < 17; i++) for (let j = -17; j < 17; j++) for (const ax of [0, 1]) { // the middle of the city: whole avenues of them
+    const line = i * P + Math.round(MID.x / P) * P + P / 2, l2 = i * P + Math.round(MID.z / P) * P + P / 2; if (Math.abs(Math.sin(i * 12.9898 + ax * 78.233) * 43758.5453) % 1 < 0.22) continue; for (const e of [-9.9, 9.9]) for (let s = -35; s < 36; s += 14) { if (r2() < 0.16) continue; const u = s, x = ax ? line + e : (j + Math.round(MID.x / P)) * P + u, z = ax ? (j + Math.round(MID.z / P)) * P + u : l2 + e; if (street(x, z)) put(x, 0, z, 0.72 + r2() * 0.42); } }
   const town = M.length; for (let i = 0; i < 40000 && M.length < town + 6500; i++) { const x = (r() - 0.5) * 11000, z = -1400 + (r() - 0.55) * 11000; if (Math.hypot(x - MID.x, z - MID.z) < MID.r + 180) continue; const h = height(x, z); if ( h > 2 && h < 330 && fbm(x * 0.004, z * 0.004, 3) > 0.42) put(x, h - 0.6, z, 1.3 + r() * 1.7); }
   }
   const colors = M.map(() => { r(); r(); const a = r2(), k = 0.75 + r2() * 0.5; return new THREE.Color(k * (0.85 + a * 0.5), k, k * (0.8 + a * 0.2)); });
   const s = city.small ? 0.7 : 1, tree = (n, size, sides, limbs) => mergeGeometries([wood(sides, limbs, rng(4)), crown(n, size, 6)]), near = tree(city.small ? 64 : 96, 1.55, 8, 5), mid = tree(26, 2.35, 4, 0), low = tree(12, 3.1, 3, 0), far = blob(), shade = dapple(), mat = leafMat();
   city.sight.kind('tree', [[near, 0, 34 * s], [mid, 34 * s, 130 * s], [low, 130 * s, 1e9]], mat, { color: true, room: 256 }); // up close each tree picks its own shape; whole squares of far ones are drawn at once
+  city.sight.kind('avenue', [[near, 0, 34 * s], [mid, 34 * s, 130 * s], [low, 130 * s, 480 * s]], mat, { color: true, room: 256 }); // rows along the kerbs, made up near the player (parked.js)
   const tile = city.scatter(M, mat, { shape: far, coarse: blob(0), a: 420 * s, shade, colors, size: given ? 8 : 4 }); city.sight.sow('tree', M, colors, tile);
 }
 

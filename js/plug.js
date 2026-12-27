@@ -19,9 +19,9 @@
      lab(X)      build something in the lab, with the same tools as lab(X) in roomlife.js
      actors()    objects that move, which must not be baked into the reflections
      on          { kill(d), points(n, text), gate(i, seconds), end(mode, result), wear(id) }                                       */
-const PARTS = ['./upgrades.js', './calls.js', './boss.js', './battle.js', './helmet.js', './weather.js', './race.js']; // upgrades first; race.js last, because its tune() takes upgrades off for the race
+const PARTS = ['./upgrades.js', './calls.js', './boss.js', './battle.js', './helmet.js', './weather.js', './lines.js', './race.js']; // upgrades first; race.js last, because its tune() takes upgrades off for the race
 
-import { NY, NY_PARTS } from './place.js';
+import { CITY } from './place.js';
 export const parts = [];
 let mode = null;
 const each = (f, ...a) => { for (const p of parts) p[f]?.(...a); };
@@ -31,7 +31,7 @@ export const plug = {
   get mode() { return mode; },
   part: id => parts.find(p => p.id === id),
   async load(kit, MODES) {
-    for (const f of [...(NY ? PARTS.filter(p => NY_PARTS.includes(p)) : PARTS), ...(window.__parts || [])]) {
+    for (const f of [...PARTS.filter(p => (p !== './race.js' || CITY.race) && (p !== './lines.js' || CITY.lines)), ...(window.__parts || [])]) {
       try { const p = (await import(f)).default(kit); parts.push(p); if (p.mode) MODES[p.id] = p.mode; } catch (e) { kit.trouble(e); } // the rest of the game goes on without it
     }
   },

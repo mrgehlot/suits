@@ -1,5 +1,50 @@
-/* Which map is played. Chosen on the start page or in the menu; changing it loads the page again, because a whole town is built at the start. */
+/* The real cities that can be played, and which one is on. It is chosen on the start page or in the menu; changing it loads the page
+   again, because a whole town is built at the start. Metres, 0, 0 is the block where our tower stands, +x and +z as the city's data has them.
+   A new city needs a data file (tools/pack.py) and one entry here. Leave out what a city does not have: a mode without its place is not offered.
+     data     the packed streets and buildings
+     box      [x0, x1, z0, z1] of the data
+     land     what lies outside the box, [x0, x1, z0, z1] each: land there, open water everywhere else; left out: land all round
+     bridges  looks of the great bridges in the order of the data: 1 stone arches, 2 and 3 steel towers, 4 cantilever truss, 5 tall steel
+     water    what people there call the water next to the town
+     rail     the overhead railway: a loop along streets at least 28 m wide, [x0, x1, z0, z1], with p = how far its columns stand from the middle
+     ship     the rescue ship: 100 m of open water along x
+     bridge   a bridge that can come under attack: middle of the deck, its height and the way it runs
+     giant    where Breakwater wades ashore: from, towards [dx, dz] (one of them 0), how far it walks
+     india    ground of dust and dry grass, black water tanks, balconies and coolers instead of fire escapes and wooden tanks; left: they drive on the left
+     lines    flyovers, railways and stations (lines.js)
+     towers   towers of a cable-stayed bridge (kind 4 in the data): x, z, height, metres the cables reach to either side
+     marks    landmarks drawn by hand, a file as landmarks.js explains
+     things   street furniture, a file as streetlife.js explains; raised: parks on legs, outlines of the High Line and of Little Island
+     hills    the height of the ground, a file as hills.js reads it (tools/hills.py makes it). Take this line out and the ground is flat again
+     gates    gate run, sixteen gates; race: friends' race, rings with a name that changes whenever the rings move */
+export const CITIES = {
+  newyork: {
+    name: 'Manhattan, New York', short: 'Manhattan', data: './nydata.js', box: [-4200, 5200, -14000, 7400], land: [[-24000, -4200, -30000, 24000], [5200, 24000, -30000, 24000], [-4200, 5200, -30000, -14000], [-4200, -3800, 7400, 24000], [2600, 5200, 7400, 24000]], bridges: [1, 2, 3, 4, 5], water: 'river',
+    marks: './marks-newyork.js', things: './things-newyork.js', hills: './hills-newyork.js',
+    raised: { line: [[-631.3,1300.4,-631.4,1294.4,-635.9,1293.5,-655.6,1282.5,-660.9,1282.0,-660.9,1288.3,-655.8,1289.3,-636.4,1299.9],[-616.4,1356.1,-616.0,1257.5,-610.8,1257.5,-613.8,1236.9,-623.9,1216.9,-623.5,1205.5,-629.3,1205.9,-635.9,1198.0,-635.9,1183.5,-649.5,1183.0,-665.9,1157.7,-670.4,1146.9,-672.6,1147.5,-678.4,1136.2,-685.0,1118.0,-687.0,1108.0,-688.2,1091.8,-687.9,1034.7,-691.7,1014.4,-692.7,996.1,-692.6,703.0,-691.2,463.0,-694.2,456.2,-695.4,245.3,-698.0,226.3,-698.7,226.3,-698.8,215.7,-701.3,215.6,-706.2,202.7,-714.0,189.4,-723.4,176.8,-726.7,173.3,-728.0,174.6,-735.0,167.6,-733.0,166.9,-761.3,146.3,-756.3,146.3,-756.3,141.4,-742.9,141.5,-742.9,148.1,-736.8,148.1,-736.8,141.5,-730.2,141.5,-730.3,147.6,-724.4,147.5,-724.4,141.5,-689.4,141.6,-690.9,145.4,-685.9,147.3,-683.7,141.7,-660.9,160.7,-660.9,161.8,-654.8,161.9,-654.8,167.2,-635.3,173.1,-635.3,161.8,-628.9,161.8,-629.0,151.6,-630.8,151.5,-630.8,149.8,-518.7,147.9,-518.8,140.8,-630.4,142.8,-630.4,146.3,-635.2,146.2,-659.7,138.6,-659.6,134.2,-671.2,134.2,-671.2,132.3,-952.3,132.4,-1071.3,131.2,-1093.6,129.0,-1111.5,123.0,-1122.3,117.6,-1138.4,105.2,-1147.3,95.4,-1153.1,87.1,-1162.6,66.8,-1165.6,54.4,-1167.3,40.6,-1168.5,-68.9,-1160.9,-90.4,-1155.2,-100.8,-1150.8,-106.7,-1142.3,-115.8,-1131.3,-124.9,-1118.9,-132.1,-1103.3,-138.0,-1105.4,-144.1,-1109.5,-142.7,-1120.8,-138.3,-1131.3,-132.5,-1141.7,-124.8,-1150.8,-116.2,-1160.6,-103.7,-1166.8,-93.2,-1176.9,-68.1,-1177.2,37.8,-1174.5,60.1,-1173.0,67.0,-1163.2,89.6,-1151.3,106.6,-1139.8,117.6,-1125.3,127.4,-1109.4,134.5,-1109.3,141.3,-1004.4,140.5,-990.9,141.4,-821.1,141.1,-821.2,146.5,-787.7,146.5,-748.8,167.0,-737.6,176.1,-725.5,189.2,-717.0,202.1,-711.3,215.5,-708.7,224.4,-705.1,247.8,-703.8,267.7,-703.8,540.6,-701.7,558.7,-701.6,697.1,-707.0,697.3,-705.1,807.3,-701.8,807.2,-701.6,1010.2,-697.8,1034.6,-697.0,1108.4,-696.1,1108.5,-696.1,1117.2,-694.9,1117.2,-694.8,1126.2,-693.2,1126.2,-693.2,1136.5,-688.3,1136.2,-688.4,1146.7,-683.1,1146.6,-683.5,1157.7,-679.0,1157.8,-655.2,1189.0,-655.1,1205.2,-645.1,1205.1,-632.4,1228.7,-628.8,1238.1,-636.4,1230.9,-660.3,1218.5,-660.3,1223.9,-656.0,1225.4,-636.5,1241.9,-636.9,1257.4,-630.6,1257.2,-631.2,1300.6,-636.3,1300.1,-636.3,1314.3,-631.1,1314.4,-631.2,1372.4,-607.2,1434.3,-564.3,1555.6,-553.2,1592.0,-509.5,1684.2,-497.2,1678.0,-536.6,1595.0,-542.1,1576.1,-544.0,1563.5,-590.0,1432.0,-606.0,1395.8,-613.9,1372.2]], island: [-865.3,1479.6,-865.2,1484.0,-866.2,1487.2,-865.0,1490.6,-866.6,1493.2,-866.1,1497.7,-867.2,1501.3,-866.1,1506.5,-867.5,1510.7,-866.2,1515.8,-867.2,1520.8,-866.2,1524.9,-866.9,1528.4,-864.2,1533.2,-866.3,1538.6,-864.8,1541.7,-865.3,1546.3,-863.6,1550.3,-865.6,1555.9,-864.4,1559.0,-865.1,1562.7,-864.0,1567.3,-865.4,1574.0,-864.5,1577.1,-858.7,1577.3,-854.4,1575.9,-848.4,1577.6,-845.8,1576.4,-842.1,1577.0,-837.8,1575.5,-830.8,1577.5,-828.6,1576.7,-824.3,1577.4,-820.1,1576.0,-814.5,1577.8,-811.6,1576.8,-806.3,1577.8,-802.9,1576.1,-796.8,1577.6,-794.0,1576.3,-789.8,1577.2,-785.8,1575.8,-779.4,1577.3,-767.4,1576.9,-766.7,1569.2,-767.9,1567.0,-767.0,1561.9,-768.4,1558.0,-767.2,1555.1,-765.8,1543.9,-767.6,1538.0,-766.6,1534.5,-768.1,1532.1,-766.9,1527.8,-768.8,1523.4,-767.0,1517.4,-768.3,1514.9,-767.0,1510.4,-768.9,1506.3,-766.7,1500.1,-768.2,1497.7,-767.2,1493.3,-768.9,1489.1,-767.2,1482.8,-767.7,1479.4,-773.7,1478.6,-777.9,1480.5,-780.8,1480.1,-781.6,1478.8,-784.2,1478.7,-786.9,1479.9,-790.9,1478.8,-795.6,1480.8,-801.2,1478.6,-803.7,1479.5,-803.5,1480.5,-804.5,1480.9,-811.9,1480.8,-811.8,1481.7,-812.9,1480.5,-819.1,1479.1,-821.1,1479.9,-825.6,1479.0,-830.4,1480.8,-835.6,1478.9,-838.6,1479.8,-842.9,1478.9,-848.0,1480.7,-853.1,1478.8,-856.0,1479.9,-859.7,1479.0] },
+    rail: { x0: -371, x1: 1387, z0: -802, z1: 713, p: 10.4 }, // up Third Avenue, along 42nd Street, down Ninth Avenue and back along 23rd Street
+    ship: { x: -1640, z: -430 },
+    bridge: { x: 2130, y: 43.05, z: 4458, yaw: 1.268, name: 'Brooklyn Bridge' },
+    giant: { x: -1700, z: 560, dx: 1, dz: 0, go: 960 },
+    gates: { text: 'Sixteen gates down Seventh Avenue, up Fifth, over Central Park and back along the Hudson, against the clock.', path: [[0, 325, 190], [95, 215, 430], [179, 90, 760], [300, 60, 1130], [764, 70, 1000], [764, 48, 560], [764, 48, -60], [764, 55, -700], [764, 85, -2080], [600, 95, -2450], [120, 120, -2520], [-700, 190, -2250], [-1480, 60, -1600], [-1480, 60, -500], [-760, 250, 330], [-90, 345, 150]] },
+    race: { id: 'nyc1', rings: [[0, 300, 220], [110, 165, 450], [179, 62, 700], [179, 42, 960], [181, 74, 1240], [60, 74, 1417], [-420, 40, 1417], [-900, 26, 1415], [-1420, 16, 1000], [-1450, 50, 330], [-1250, 60, -162], [-560, 190, -162], [-110, 460, -120], [0, 505, 40]] },
+  },
+  /* Mumbai from Colaba to Bandra. The tower stands on the Mahalaxmi racecourse; +z is south. Heights are mostly measured from satellites. */
+  mumbai: {
+    name: 'Mumbai, India', short: 'Mumbai', data: './map-mumbai.js', lines: './lines-mumbai.js', things: './things-mumbai.js', marks: './marks-mumbai.js', box: [-3520, 6160, -10120, 10560], land: [[480, 24000, -30000, -10120], [6160, 24000, -10120, -2300]], water: 'sea', india: true, left: true,
+    towers: [[-242, -5856, 128, 245], [-600, -4480, 55, 75]], // Bandra Worli Sea Link. The taller tower stands at its published place, the smaller one near enough
+    ship: { x: -1640, z: -430 },
+    bridge: { x: -371.6, y: 20.05, z: -5373, yaw: 2.898, name: 'the Sea Link' },
+    giant: { x: -1250, z: -2500, dx: 1, dz: 0, go: 960 },
+    gates: { text: 'Sixteen gates past Haji Ali, up the coast to the Sea Link and back over Dadar and Lower Parel, against the clock.', path: [[0, 325, 190], [-420, 200, 200], [-1106, 70, 330], [-1450, 45, -400], [-1350, 45, -1300], [-1100, 50, -2400], [-950, 60, -3300], [-800, 75, -4300], [-560, 60, -5200], [-420, 70, -5950], [350, 130, -5700], [1148, 190, -4400], [1148, 230, -3500], [733, 345, -2083], [250, 300, -900], [-90, 345, 150]] },
+    race: { id: 'bom1', rings: [[0, 300, 220], [-400, 170, 350], [-1000, 70, 480], [-1450, 40, 200], [-1700, 50, -400], [-1550, 30, -1100], [-1300, 40, -1800], [-1000, 90, -2300], [-300, 240, -2300], [350, 340, -2000], [850, 340, -1500], [700, 260, -800], [300, 400, -300], [0, 505, 40]] },
+  },
+  /* Ahmedabad: the Sabarmati, the old city and Kankaria. The tower stands on the east bank beside Ellis Bridge. */
+  ahmedabad: {
+    name: 'Ahmedabad, India', short: 'Ahmedabad', data: './map-ahmedabad.js', lines: './lines-ahmedabad.js', things: './things-ahmedabad.js', marks: './marks-ahmedabad.js', box: [-5940, 3300, -4840, 3520], water: 'river', india: true, left: true,
+    gates: { text: 'Sixteen gates down the Sabarmati, round Kankaria, over the old city and up the river, against the clock.', path: [[0, 325, 190], [-230, 180, 380], [-400, 40, 700], [-560, 60, 1050], [300, 110, 1500], [1400, 90, 1750], [2256, 60, 1662], [2100, 110, 900], [1500, 90, 100], [842, 80, -287], [100, 80, -420], [-420, 34, -1000], [-520, 40, -1900], [-1100, 150, -2300], [-1100, 260, -700], [-90, 345, 150]] },
+    race: { id: 'amd1', rings: [[0, 300, 220], [-200, 170, 420], [-420, 45, 750], [-640, 50, 1200], [-1200, 90, 1000], [-1700, 110, 300], [-1874, 90, -569], [-1300, 80, -1200], [-560, 40, -1500], [-430, 30, -900], [-420, 40, -300], [-300, 150, -620], [-110, 460, -120], [0, 505, 40]] },
+  },
+};
 let id = window.MAP; try { id ||= JSON.parse(localStorage.getItem('stormglass') || '{}').map; } catch {}
-export const NY = id === 'newyork';
-/* What is played in New York for now: the other modes use places of the game's own city. */
-export const NY_MODES = ['school', 'free', 'patrol', 'rampage'], NY_PARTS = ['./upgrades.js', './helmet.js', './weather.js'];
+export const MAP = Object.hasOwn(CITIES, id) ? id : 'newyork', CITY = CITIES[MAP];

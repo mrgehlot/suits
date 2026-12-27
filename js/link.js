@@ -2,7 +2,7 @@
    name hears the others, with no server of ours. Each page keeps sending its whole present state, about 20 times a second, and
    nothing else. A lost message therefore never matters, because the next one says it all again.
    What arrives comes from another device and may be anything, so read() lets through only what makes sense. */
-const PROTO = 1, ROOM = 'battle-1', late = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms, undefined))]);
+const PROTO = 2, ROOM = 'battle-1', late = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms, undefined))]);
 /* A room's name as people type it, and as it travels: capitals, spaces and signs make no difference, so "Red Falcon" and "red-falcon"
    are one room. The room service takes only plain letters, so any other alphabet travels as a number made from the name. */
 export const roomKey = s => [...String(s ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '')].slice(0, 24).join('');
@@ -28,7 +28,7 @@ export class Link {
   read(got) {
     const now = clock(), here = new Set(); if (!this.hall) return here; const up = this.hall.connected(); this.lost = up ? 0 : this.lost || now;
     for (const p of this.hall.peers()) {
-      if (p.sameTab || p.kind !== 'viewer') continue; const s = p.presence?.s; if (!s || s.V !== PROTO || !Number.isFinite(s.T)) continue; here.add(p.peer);
+      if (p.sameTab || p.kind !== 'viewer') continue; const s = p.presence?.s; if (!s || !Number.isFinite(s.T)) continue; if (s.V !== PROTO) { this.odd = now; continue; } here.add(p.peer);
       let h = this.heard.get(p.peer); if (h && h.raw === s) continue; const sent = s.T / 1000, d = now - sent; if (h && sent <= h.sent) continue;
       if (!h) this.heard.set(p.peer, h = { base: d, buf: 0.12, wait: [], at: now }); h.raw = s; h.sent = sent; h.at = now;
       /* The two devices' clocks do not agree. The quickest message so far gives the difference; the spread of the others gives how far behind to play them. */

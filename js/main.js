@@ -5,6 +5,7 @@ import { makeSurfaces } from './surface.js';
 import { City, ny, DECK, SEA, cast as castC, collide as collideC, inside, surface as surfaceC, touched, buried as buriedC } from './city.js';
 import { Interior } from './interior.js';
 import { makeTouch, GUIDE, FLYING, icon } from './touch.js';
+import { WEAK } from './weak.js';
 import { makeEditor } from './padedit.js';
 import { Suit, SUITS, FINISH, SCHEMES, WEAR, loadSheets, hasSheet } from './suit.js';
 import { FX } from './fx.js';
@@ -16,7 +17,7 @@ import { People, LIGHT } from './people.js';
 import { Traffic } from './traffic.js';
 import * as audio from './audio.js';
 import { plug } from './plug.js';
-import { NY, NY_MODES } from './place.js';
+import { CITIES, CITY, MAP } from './place.js';
 
 const $ = id => document.getElementById(id), V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), sfx = audio.sfx;
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -50,7 +51,7 @@ const post = new Post(renderer), lens = { uniforms: post.u }; if (touch) post.u.
 /* Picture levels: size of the drawing, edge smoothing samples, contact shadows, reflections in the bay. Automatic starts from what the
    graphics card looks like and then moves up or down to hold a steady 60 frames a second. */
 const gpu = (() => { const g = renderer.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); return String(x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER)); })();
-const soft = /swiftshader|llvmpipe|software|basic render/i.test(gpu), LEVELS = touch ? [[1, 1, 0, 0], [1.5, 0.75, 0, 0], [1.75, 0.74, 1, 0], [2, 0.72, 1, 1], [2.25, 0.72, 1, 1], [2.5, 0.74, 1, 1], [3, 0.72, 1, 1]] : [[0.5, 1, 0, 0], [0.75, 0.85, 0, 0], [1, 0.8, 1, 0], [1.25, 0.76, 1, 1], [1.5, 0.75, 1, 1], [1.75, 0.72, 1, 1], [2, 0.7, 1, 1], [2, 0.8, 1, 1], [2, 1, 1, 1]], QUAL = { low: 1, medium: 3, high: touch ? 5 : 7 }; // size of the finished picture, how much of it is drawn each frame (post.js puts the rest together over several frames), contact shadows, reflections
+const soft = /swiftshader|llvmpipe|software|basic render/i.test(gpu), LEVELS = WEAK ? [[0.7, 1, 0, 0], [0.85, 1, 0, 0], [1, 1, 0, 0], [1.25, 0.82, 0, 0], [1.5, 0.76, 0, 0], [1.75, 0.74, 0, 0]] : touch ? [[1, 1, 0, 0], [1.5, 0.75, 0, 0], [1.75, 0.74, 1, 0], [2, 0.72, 1, 1], [2.25, 0.72, 1, 1], [2.5, 0.74, 1, 1], [3, 0.72, 1, 1]] : [[0.5, 1, 0, 0], [0.75, 0.85, 0, 0], [1, 0.8, 1, 0], [1.25, 0.76, 1, 1], [1.5, 0.75, 1, 1], [1.75, 0.72, 1, 1], [2, 0.7, 1, 1], [2, 0.8, 1, 1], [2, 1, 1, 1]], QUAL = { low: 1, medium: 3, high: touch ? 5 : 7 }; // size of the finished picture, how much of it is drawn each frame (post.js puts the rest together over several frames), contact shadows, reflections
 BOOT.gpu = gpu; if (BOOT.careful) save.quality = 'auto';
 const GL = renderer.getContext(), LIMIT = window.__limit || (soft ? 6000 : 1500), later = ms => new Promise(r => setTimeout(r, ms));
 /* Waits until the graphics card has really finished, without blocking the page, and gives up if that takes too long. */
@@ -61,16 +62,16 @@ async function finished(what) {
 }
 function halt(why) { if (!BOOT.stopped) { BOOT.stop(why); try { audio.hush(); renderer.forceContextLoss(); } catch {} } throw new Error(why); }
 let level = 0, vw = 1, vh = 1, mirrorOn = false, mirAge = 9, strAge = 9;
-const mirRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }), BAY = NY ? new THREE.Box3(new THREE.Vector3(-5000, SEA - 1, -15000), new THREE.Vector3(6000, SEA + 1, 16000)) : new THREE.Box3(new THREE.Vector3(-7000, SEA - 1, 950), new THREE.Vector3(7000, SEA + 1, 7000)), eye = new THREE.Frustum(), eyeM = new THREE.Matrix4();
+const mirRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }), BAY = new THREE.Box3(new THREE.Vector3(CITY.box[0] - 1000, SEA - 1, CITY.box[2] - 1000), new THREE.Vector3(CITY.box[1] + 1000, SEA + 1, CITY.box[3] + 8600)), eye = new THREE.Frustum(), eyeM = new THREE.Matrix4();
 /* The bay's reflection is a small second picture, renewed every other frame, and only while the bay is close enough and in view. */
 const nyAt = { x: 1e9, z: 0, d: 0 }, nyShore = c => { if (Math.hypot(c.x - nyAt.x, c.z - nyAt.z) > 30) { nyAt.x = c.x; nyAt.z = c.z; nyAt.d = ny.shoreAt(c.x, c.z, 800); } return nyAt.d; }; // how far the rivers are
 const wetPart = () => plug.part('weather');
 function reflect() {
   camera.updateMatrixWorld();
   { // low over wet streets the small second picture shows what the road reflects instead
-    const c = camera.position, k = mirrorOn && U.uWet.value > 0.04 && (NY || Math.hypot(c.x, c.z - -1400) < 3700) && c.y > 0.1 ? 1 - smooth(120, 190, c.y) : 0;
+    const c = camera.position, k = mirrorOn && U.uWet.value > 0.04 && c.y > 0.1 ? 1 - smooth(120, 190, c.y) : 0;
     if (k > 0.01) { U.uMirrorK.value = 0; if (++strAge > 1) { strAge = 0; mirAge = 9; wetPart()?.street(); sky.mirror(camera, 0, mirRT, true); } U.uStreetK.value = k; return; } U.uStreetK.value = 0; strAge = 9; }
-  const c = camera.position, want = mirrorOn && (NY ? nyShore(c) < 700 : c.z > -200) && c.y < 700 && eye.setFromProjectionMatrix(eyeM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)).intersectsBox(BAY), k = want ? (1 - smooth(450, 700, c.y)) * (NY ? 1 - smooth(300, 650, nyShore(c)) : smooth(-200, 200, c.z)) : 0;
+  const c = camera.position, want = mirrorOn && nyShore(c) < 700 && c.y < 700 && eye.setFromProjectionMatrix(eyeM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)).intersectsBox(BAY), k = want ? (1 - smooth(450, 700, c.y)) * (1 - smooth(300, 650, nyShore(c))) : 0;
   if (k > 0.01) { U.uMirrorK.value = k; if (++mirAge > 1) { mirAge = 0; sky.mirror(camera, SEA, mirRT); } } else { U.uMirrorK.value = 0; mirAge = 9; }
 }
 /* A phone is always played sideways. When it is held upright, or its own turning is locked, the whole game is drawn a quarter turned. */
@@ -86,10 +87,10 @@ function frame() {
 }
 let safe = [0, 0, 0, 0];
 function resize() {
-  frame(); const lv = save.quality === 'auto' ? level : QUAL[save.quality] ?? 3, [pr, part, ao, mir] = LEVELS[lv], r = Math.min(pr, Math.max(1, devicePixelRatio || 1)), drawn = Math.min(1, pr * part / r); U.uGlassK.value = lv > (touch ? 2 : 0) ? 1 : 0; // on a plain screen the same work goes into drawing every dot
-  renderer.setPixelRatio(r); renderer.setSize(vw, vh); post.size(renderer.domElement.width, renderer.domElement.height, 0, !!ao, drawn, lv > 0); mirrorOn = !!mir; mirRT.setSize(Math.max(1, renderer.domElement.width * 0.36 | 0), Math.max(1, renderer.domElement.height * 0.36 | 0)); mirAge = 9; if (city) city.near = (touch ? [0.65, 0.8] : [0.6, 0.7, 0.8, 0.9])[lv] ?? 1;
+  frame(); const lv = save.quality === 'auto' ? level : QUAL[save.quality] ?? 3, [pr, part, ao, mir] = LEVELS[lv], r = Math.min(pr, Math.max(1, devicePixelRatio || 1)), drawn = Math.min(1, pr * part / r); U.uGlassK.value = !WEAK && lv > (touch ? 2 : 0) ? 1 : 0; // on a plain screen the same work goes into drawing every dot
+  renderer.setPixelRatio(r); renderer.setSize(vw, vh); post.size(renderer.domElement.width, renderer.domElement.height, 0, !!ao, drawn, WEAK ? part < 1 : lv > 0); mirrorOn = !!mir; mirRT.setSize(Math.max(1, renderer.domElement.width * 0.36 | 0), Math.max(1, renderer.domElement.height * 0.36 | 0)); mirAge = 9; if (city) city.near = WEAK ? 0.45 : (touch ? [0.65, 0.8] : [0.6, 0.7, 0.8, 0.9])[lv] ?? 1;
   camera.aspect = vw / vh; camera.updateProjectionMatrix();
-  const h = $('hud'), q = Math.min(touch ? 2 : 1.5, devicePixelRatio || 1); h.width = vw * q; h.height = vh * q; h.getContext('2d').setTransform(q, 0, 0, q, 0, 0);
+  const h = $('hud'), q = Math.min(touch && !WEAK ? 2 : 1.5, devicePixelRatio || 1); h.width = vw * q; h.height = vh * q; h.getContext('2d').setTransform(q, 0, 0, q, 0, 0);
 }
 const resized = () => { resize(); if (G.ready && G.state === 'pause') G.render(); }; addEventListener('resize', resized); if (touch) addEventListener('orientationchange', () => setTimeout(resized, 350));
 
@@ -158,7 +159,7 @@ function streets(dt) {
 
 /* ---------- gate run ---------- */
 const gates = [], gateMat = [new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.6, 2.1) }), new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.1, 0.6) })];
-{ const path = [[0, 325, 190], [-70, 250, 420], [-240, 180, 640], [-330, 120, 960], [-330, 92, 1420], [-330, 70, 1900], [20, 60, 1900], [420, 90, 1500], [640, 150, 1000], [560, 190, 560], [330, 230, 180], [330, 260, -230], [60, 320, -420], [-260, 300, -260], [-240, 330, 60], [-60, 345, 150]];
+{ const path = CITY.gates?.path || [];
   path.forEach(([x, y, z], i) => { while (inside(x, y, z, 17) && y < 600) y += 8; const n = path[Math.min(i + 1, path.length - 1)], q = path[Math.max(0, i - 1)], m = new THREE.Mesh(new THREE.TorusGeometry(13, 0.55, 8, 6), gateMat[0]); m.position.set(x, y, z); m.lookAt(x + n[0] - q[0], y + (n[1] - q[1]) * 0.6, z + n[2] - q[2]); m.visible = false; scene.add(m); gates.push(m); }); }
 
 room = G.room = new Interior({ renderer, scene, camera, post, sky, city, suit, me, G, war, save, sfx, note: (...a) => note(...a), wear, setTime, store, DECK, SUITS, cfg, Suit, needSheet: id => loadSheets([id]), level: () => save.quality === 'auto' ? level : QUAL[save.quality] ?? 3 });
@@ -166,7 +167,7 @@ room = G.room = new Interior({ renderer, scene, camera, post, sky, city, suit, m
 /* ---------- modes ---------- */
 const MODES = {
   patrol: { name: 'Patrol', text: 'Waves of rogue drones come for the tower. Shoot them down.' },
-  gates: { name: 'Gate run', text: 'Sixteen gates through the city and across the bay, against the clock.' },
+  ...(CITY.gates && { gates: { name: 'Gate run', text: CITY.gates.text } }),
   rampage: { name: 'Rampage', text: 'Three minutes to bring down as much of the city as you can. Security drones will try to stop you.' },
   school: { name: 'Flight school', text: 'Start here. Learn each control one step at a time, with no enemies until the end.' },
   free: { name: 'Free flight', text: 'No enemies, no damage, no clock. The whole city is yours to fly through or to break.' },
@@ -612,7 +613,7 @@ G.update = dt => {
   if (G.state === 'menu') showroom(dt); else { if (camera.view) camera.clearViewOffset(); if (!room.busy) fly(dt); if (room.on) room.update(dt); else { war.update(dt, me, camera.position, G.t, G.mode === 'patrol' || !!plug.mode?.mode.waves); if (G.mode === 'school') teach(dt); if (G.mode === 'rampage') rampage(dt); if (me.load?.pull && !me.ground) me.v.y -= me.load.pull * dt; plug.update(dt); room.near(); } } room.door(dt); if (!room.on) streets(dt); plug.frame(dt);
   G.hurt = Math.max(0, (G.hurt || 0) - dt * 2.5); lens.uniforms.uHurt.value = G.hurt; G.hitT = (G.hitT || 0) - dt; noteT -= dt; if (noteT <= 0) $('note').classList.remove('on');
   // the full copy up close, from further away on a computer that has speed to spare; the half metre between in and out stops it flipping
-  const full = (save.quality === 'auto' ? level : QUAL[save.quality] ?? 3) >= 4 ? 4.9 : 3.1; suit.detail(G.state === 'menu' || camera.position.distanceTo(suit.root.position) < full + (suit.near ? 0.5 : 0)); fx.update(dt, vh * renderer.getPixelRatio() / 2); hud();
+  const full = (save.quality === 'auto' ? level : QUAL[save.quality] ?? 3) >= 4 ? 4.9 : WEAK ? 1.6 : 3.1; suit.detail(G.state === 'menu' || camera.position.distanceTo(suit.root.position) < full + (suit.near ? 0.5 : 0)); fx.update(dt, vh * renderer.getPixelRatio() / 2); if (!WEAK || (G.odd = !G.odd)) hud(); /* a slow phone writes its numbers every other time */
 };
 const sunV = V(), mid = V(), waveV = V();
 const seenAt = V(), gone = V();
@@ -657,7 +658,7 @@ function hud() {
   for (const d of war.drones) { if (d.hidden || d.quiet) continue; const L = lockSet.includes(d), q = mark(d.p, d.name, L ? hot : 'rgba(255,190,170,.85)', d.r * 0.9, L); if (q) { c.fillStyle = 'rgba(0,0,0,.45)'; c.fillRect(q[0] - 20, q[1] - q[2] - 10, 40, 4); c.fillStyle = hot; c.fillRect(q[0] - 20, q[1] - q[2] - 10, 40 * d.hp / d.max, 4); } }
   if (G.mode === 'gates' && gates[G.gate]) mark(gates[G.gate].position, `Gate ${G.gate + 1} of ${gates.length}`, '#ffb48a', 9);
   plug.hud({ c, mark, words, line, ink, hot, glow, vw, vh, touch });
-  if (me.p.distanceTo(HOME) > 500) mark(V(0, 432, 0), 'Lodestar Tower', 'rgba(243,239,226,.7)', 6);
+  if (me.p.distanceTo(HOME) > 500 && G.mode !== 'battle') mark(V(0, 432, 0), 'Lodestar Tower', 'rgba(243,239,226,.7)', 6);
   // what was just hit
   const px0 = touch ? safe[3] + 86 * tp.u : cx + 144; c.textAlign = 'left'; pops.forEach((q, i) => { c.globalAlpha = clamp((2.6 - q.t) * 2) * clamp(q.t * 9); c.font = '600 16px Saira, sans-serif'; c.fillStyle = ink; words(`${q.text}${q.k > 1 ? ` x${q.k}` : ''}`, px0, cy - 34 + i * 22); if (scoring()) { const w = c.measureText(`${q.text}${q.k > 1 ? ` x${q.k}` : ''}`).width; c.fillStyle = hot; words(`+${q.n}`, px0 + 8 + w, cy - 34 + i * 22); } }); c.globalAlpha = 1; c.font = '600 13px Saira, sans-serif';
   if (glass) visor(c); if (touch) drawMap(c, safe[3] + 14 + 38 * tp.u, safe[0] + 12 + 38 * tp.u, 38 * tp.u, around(RANGE()), glow); c.font = '600 13px Saira, sans-serif'; c.lineCap = 'round';
@@ -680,12 +681,12 @@ function drawMenu() {
   const same = v => v[0] === c.main && v[1] === c.second && v[2] === c.glow && v[3] === c.finish;
   $('custom').innerHTML = `<fieldset><legend>Paint scheme</legend><div class="schemes">${Object.entries(SCHEMES[save.suit]).map(([n, v]) => `<button data-scheme="${n}" aria-pressed="${same(v)}"${plug.locked(save.suit, n) ? ` disabled title="${esc(plug.locked(save.suit, n))}"` : ''}><i style="background:linear-gradient(90deg,${v[0]} 0 50%,${v[1]} 50% 82%,${v[2]} 82%)"></i>${n}${plug.locked(save.suit, n) ? `<small>${esc(plug.locked(save.suit, n))}</small>` : ''}</button>`).join('')}</div></fieldset>` + sw('main', 'Main plates') + sw('second', 'Second plates') + sw('glow', 'Core and thruster light') + seg('finish', 'Finish', FINISH) + seg('wear', 'Paint condition', WEAR) + '<button class="plain" data-reset>Reset this suit</button>';
   $('modes').innerHTML = Object.entries(MODES).map(([id, m]) => `<button role="radio" aria-checked="${id === save.mode}" data-mode="${id}">${touch && m.short || m.name}</button>`).join(''); $('modes').dataset.n = Object.keys(MODES).length === 4 ? 'four' : Object.keys(MODES).length > 6 ? 'many' : Object.keys(MODES).length > 5 ? 'six' : 'few'; $('modetext').textContent = MODES[save.mode].text + (MODES[save.mode].more?.() || '') + (save.mode === 'rampage' && save.wreck ? ` Best score ${save.wreck}.` : save.mode === 'patrol' && save.best ? ` Best score ${save.best}.` : save.mode === 'gates' && save.gate ? ` Best time ${save.gate.toFixed(1)} s.` : '');
-  $('mapseg').innerHTML = [['home', 'Lodestar City'], ['newyork', 'Manhattan']].map(([id, n]) => `<button role="radio" aria-checked="${(id === 'newyork') === NY}" data-map="${id}">${n}</button>`).join('');
+  $('mapseg').hidden = Object.keys(CITIES).length < 2; $('mapseg').innerHTML = Object.entries(CITIES).map(([id, c]) => `<button role="radio" aria-checked="${id === MAP}" data-map="${id}">${c.short}</button>`).join('');
   $('times').innerHTML = Object.entries(TIMES).map(([id, t]) => `<button role="radio" aria-checked="${id === save.time}" data-time="${id}">${t.label}</button>`).join('');
 }
 $('panel').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; audio.start(); audio.setVolume(save.vol); sfx.click(); const d = b.dataset, focus = Object.entries(d).map(([k, v]) => `[data-${k}="${v}"]`).join('');
-  if (d.suit && d.suit !== save.suit) wear(d.suit); if (d.mode) save.mode = d.mode; if (d.map) { if ((d.map === 'newyork') === NY) return; save.map = d.map; store(); if (/room=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); $('modetext').textContent = 'Loading the other map. Press Start when the page is back.'; setTimeout(() => location.reload(), 60); return; } if (d.time) setTime(d.time);
+  if (d.suit && d.suit !== save.suit) wear(d.suit); if (d.mode) save.mode = d.mode; if (d.map) { if (d.map === MAP) return; save.map = d.map; store(); $('modetext').textContent = 'Loading the other map. Press Start when the page is back.'; setTimeout(() => location.reload(), 60); return; } if (d.time) setTime(d.time);
   if (d.k) custom(d.k, d.k === 'wear' ? +d.v : d.v); if (d.scheme) SCHEMES[save.suit][d.scheme].forEach((v, i) => custom(['main', 'second', 'glow', 'finish'][i], v)); if ('reset' in d) { delete save.custom[save.suit]; wear(save.suit); }
   if (focus) { store(); drawMenu(); $('panel').querySelector(focus)?.focus(); }
 });
@@ -696,7 +697,7 @@ $('go').onclick = launch; $('resume').onclick = resume; $('quit').onclick = menu
 $('restart').onclick = launch; $('turn').onclick = () => $('turn').classList.remove('on');
 for (const [id, k] of [['sens', 'sens'], ['vol', 'vol']]) { $(id).value = save[k]; $(id).oninput = e => { save[k] = +e.target.value; if (k === 'vol') audio.setVolume(save.vol); store(); }; }
 for (const [id, k] of [['shake', 'shake'], ['blur', 'blur'], ['hintsw', 'hints'], ['showfps', 'fps']]) { $(id).checked = !!save[k]; $(id).onchange = e => { save[k] = e.target.checked; store(); hints(); }; }
-$('invert').checked = save.invert; $('invert').onchange = e => { save.invert = e.target.checked; store(); }; $('quality').value = save.quality; $('quality').onchange = e => { save.quality = e.target.value; store(); resize(); if (G.state === 'pause') G.render(); };
+$('invert').checked = save.invert; $('invert').onchange = e => { save.invert = e.target.checked; store(); }; if (!touch) $('quality').querySelector('[value=light]').remove(); $('quality').value = save.light === 1 && save.quality === 'auto' ? 'light' : save.quality; $('quality').onchange = e => { const v = e.target.value, was = save.light === 1; save.quality = v === 'light' ? 'auto' : v; if (v === 'light') save.light = 1; else if (v === 'auto') save.light = was ? 0 : save.light; store(); $('qualitynote').hidden = (v === 'light') === WEAK || !touch; resize(); if (G.state === 'pause') G.render(); };
 
 /* ---------- loop ---------- */
 /* What an add-on part gets to work with. data(id) is its own corner of the saved game; retune() puts changed suit numbers to use at once. */
@@ -708,7 +709,7 @@ const kit = G.kit = {
   trouble: e => trouble(e),
   rebake() { city.update(HOME); sky.bake(G.actors(), false); }, // the sky has changed: renew what surfaces reflect
 };
-await plug.load(kit, MODES); if (NY) for (const id in MODES) if (!NY_MODES.includes(id)) delete MODES[id]; if (!MODES[save.mode]) save.mode = 'free'; kit.retune();
+await plug.load(kit, MODES); if (!MODES[save.mode]) save.mode = 'free'; kit.retune();
 resize(); reset(); menu(); await step(80, 'Loading the sounds'); if (!window.__manual) await audio.prepare(k => step(80 + k * 10, 'Loading the sounds')); await step(92, 'Warming up the shaders');
 fx.makeAir(); // so that breaking the barrier for the first time never has to wait for its shaders
 G.actors = () => [...plug.actors(), suit.root, traffic.m, traffic.far, people.blob, ...people.sets.map(s => s.m), fx.dm, war.bm, war.mm, ...gates, ...war.drones.map(d => d.g), fx.smoke.mesh, fx.glow.mesh].filter(Boolean);
@@ -736,23 +737,28 @@ const warm = async () => {
   }
   /* A phone's card runs slowly until there is steady work, so what is measured here says little. It starts with a clear picture and
      tune() makes it smaller within seconds if frames come late. */
-  if (touch) { G.bench.push(Math.round(first * 10) / 10); level = first < 25 ? 4 : first < 45 ? 3 : 2; resize(); await shots(1, 'the first full picture'); wait = 4; return; }
+  if (touch) { G.bench.push(Math.round(first * 10) / 10); level = WEAK ? 2 : first < 25 ? 4 : first < 45 ? 3 : 2; resize(); await shots(1, 'the first full picture'); wait = 4; return; }
   top = Math.min(top, level + 1); resize(); wait = 6;
 };
 if (window.__manual) level = 3;
-let last = performance.now(), frames = 0, since = last, slow = 0, easy = 0, top = LEVELS.length - 1, tried = -1, wait = 6, from = null, fixed = false, pace = 0;
+let last = performance.now(), frames = 0, since = last, slow = 0, easy = 0, top = LEVELS.length - 1, tried = -1, wait = 6, from = null, fixed = false, pace = 0, hard = 0; const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
 /* How often this screen can show a new picture (60, 90 or 120 times a second), taken from its own beat. A quick screen is kept fed first and
    the picture grows after that; but it is not made smaller than MID for the last frames above 60. */
 let hz = 60, tick = 0, beats = 0; const beat = new Float32Array(40), MID = touch ? 2 : 4, aim = () => level > MID ? hz : 60;
 function setLevel(n, w = 4) { level = clamp(n, 0, top); slow = easy = 0; wait = w; resize(); }
+/* Still below 40 with a small picture: too much for this phone. It gets the lighter game (weak.js) from the next start.
+   An iPhone that saves power stays at 30 whatever is drawn, so it is left out. */
+function lighter() { if (!touch || apple || WEAK || soft || save.light !== undefined) return; save.light = 1; store(); note('This phone is working hard. Load the game again for a lighter, smoother picture.', 9); }
 /* Twice a second, and only in flight: a smaller picture when frames come late, a larger one after a long smooth stretch. */
 function tune(now) {
   if (room.busy) { frames = 0; since = now; return; }
   frames++; const span = now - since; if (span < 500) return;
   const fps = G.fps = frames * 1000 / span; frames = 0; since = now; if (save.fps) put('fps', `${Math.round(fps)} fps`);
+  if (fixed && touch && !apple && now - fixed > 30000) fixed = false; // a phone that has grown warm needs another look
   if (save.quality !== 'auto' || document.hidden || G.state !== 'play' || fixed) return; if (wait > 0) { wait--; return; }
   if (pace) { const was = pace; pace = 0; if (fps < was * 0.8) { top = level - 1; setLevel(top); return; } } // on a fast screen a larger picture can cost speed and still pass 57
-  if (from && level <= from.level - 2) { if (fps < from.fps * 1.12) { fixed = true; setLevel(from.level); return; } from = null; } // a smaller picture did not help, so something else sets the pace (battery saving, for example)
+  if (from && level <= from.level - 2) { if (fps < from.fps * 1.12) { if (fps < 40) lighter(); fixed = now; setLevel(WEAK ? Math.min(from.level, 2) : from.level); return; } from = null; } // a smaller picture did not help, so something else sets the pace (battery saving, for example)
+  hard = fps < 40 && level < 2 ? hard + 1 : 0; if (hard > 7) lighter();
   const goal = aim(); if (fps < goal * 0.9 && level > 0) { easy = 0; if (++slow >= 3) { from ||= { level, fps }; if (level === tried) { top = level - 1; from = null; } setLevel(level - (touch && fps < 40 ? 2 : 1)); } } // a level that proved too heavy is not tried again
   else { slow = 0; if (fps > goal * 0.95) { from = null; if (level < top && ++easy >= (touch ? 6 : 12)) { if (touch) pace = fps; tried = level + 1; setLevel(level + 1); } } }
 }
@@ -767,8 +773,8 @@ for (const [t, n] of [[window, 'blur'], [window, 'focus'], [document, 'visibilit
    refreshes of the screen. As soon as one takes long it is one at a time again, so work can never pile up. */
 function free(now) {
   if (away) { away = false; sent = now; from = null; since = now; frames = 0; if (fences.length) skip = true; }
-  let ms = 0, n = 0; while (fences.length) { const [f, t] = fences[0]; ms = now - t; if (GL.clientWaitSync(f, 0, 0) === GL.TIMEOUT_EXPIRED) { if (ms > 8000) halt('no picture for 8 s'); if (ms > 40) brisk = false; return brisk && fences.length < 2; } GL.deleteSync(f); fences.shift(); n++; brisk = ms < 30; }
-  if (!n) return true; if (skip) { skip = false; return true; } if (ms > 250 && !soft) { if (level > 0 && save.quality === 'auto') setLevel(level - 2); else if (++late > 12) halt(`pictures take ${Math.round(ms)} ms`); } else late = 0; return true;
+  let ms = 0, n = 0; while (fences.length) { const [f, t] = fences[0]; ms = now - t; if (GL.clientWaitSync(f, 0, 0) === GL.TIMEOUT_EXPIRED) { if (ms > 8000) halt('no picture for 8 s'); if (ms > (WEAK ? 90 : 40)) brisk = false; return brisk && fences.length < 2; } GL.deleteSync(f); fences.shift(); n++; brisk = ms < (WEAK ? 70 : 30); }
+  if (!n) return true; if (skip) { skip = false; return true; } if (ms > 250 && !soft) { if (level > 0 && save.quality === 'auto') setLevel(level - 2); else if (++late === 4) lighter(); else if (late > 12) halt(`pictures take ${Math.round(ms)} ms`); } else late = 0; return true;
 }
 /* The barrier breaking plays in a short breath of slow motion (G.slow). */
 function loop(now) {

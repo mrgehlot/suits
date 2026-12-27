@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { NY } from './place.js';
+import { WEAK } from './weak.js';
 import { GLSL_NOISE, GLSL_SURF, noisePixels, rng } from './util.js';
 
 const C = h => new THREE.Color(h);
 export const TIMES = {
   dawn:  { label: 'Dawn',  sun: [-62, 9],  zenith: '#3d6596', horizon: '#f2b8a0', ground: '#4d4a55', sunCol: '#ffb98a', sunI: 3.2, glow: 0.5, night: 0.35, fog: 0.00013, env: 1.1, cloud: '#ffe2d6', shade: '#8d86a6', exp: 0.95 },
-  day:   { label: 'Day',   sun: [38, 48],  zenith: '#1f5fb0', horizon: '#b4d2e6', ground: '#59636a', sunCol: '#fff1dc', sunI: 5.2, glow: 0.35, night: 0.0, fog: 0.00006, env: 0.72, cloud: '#ffffff', shade: '#8fa3b8', exp: 0.8 },
-  dusk:  { label: 'Dusk',  sun: [52, 10],  zenith: '#33639c', horizon: '#cfae9b', ground: '#43414b', sunCol: '#ffb27a', sunI: 3.8, glow: 0.42, night: 0.6, fog: 0.0001, env: 1.15, cloud: '#ffc79a', shade: '#6d6485', exp: 0.95 },
+  day:   { label: 'Day',   sun: [17, 40],  zenith: '#1a58ad', horizon: '#b4d2e6', ground: '#59636a', sunCol: '#ffe9c8', sunI: 7.3, glow: 0.2, night: 0.0, fog: 0.00006, env: 0.80, cloud: '#ffffff', shade: '#8fa3b8', exp: 0.86 },
+  dusk:  { label: 'Dusk',  sun: [5, 16],  zenith: '#2f65a8', horizon: '#e2b48c', ground: '#43414b', sunCol: '#ffb673', sunI: 8.6, glow: 0.3, night: 0.32, fog: 0.00009, env: 1.0, cloud: '#ffc79a', shade: '#7a7490', exp: 0.92 },
   night: { label: 'Night', sun: [40, 38],  zenith: '#060b1a', horizon: '#1d2c46', ground: '#0b0f18', sunCol: '#9db8e8', sunI: 0.75, glow: 0.12, night: 1.0, fog: 0.00013, env: 1.0, cloud: '#33425e', shade: '#0e1524', exp: 1.25 },
 };
 
@@ -48,8 +48,10 @@ float citySun(){
   if(k>0.) s=(texture(uMidMap,c+vec3(.0002,.0005,0.))+texture(uMidMap,c+vec3(-.0005,.0002,0.))+texture(uMidMap,c+vec3(.0003,-.0005,0.)))/3.;
   if(k<1.){ vec3 f=(uCityM*vec4(vHazeW+(n+uSunDir)*4.,1.)).xyz; float w=any(lessThan(f,vec3(0.)))||any(greaterThan(f,vec3(1.)))?1.:texture(uCityMap,f); s=mix(w,s,k); }
   return s; }`;
+/* Slow phones: one look into the shadow map instead of three, no drifting mist, and rough surfaces take their shine from the light all round. */
+const LITE = WEAK ? s => s.replace(/if\(k>0\.\) s=\(texture\(uMidMap[^;]*;/, 'if(k>0.) s=texture(uMidMap,c);').replace('#include <lights_fragment_maps>', THREE.ShaderChunk.lights_fragment_maps.replace('vec3 iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', 'vec3 iblRadiance = material.roughness < .5 ? getIBLRadiance( geometryViewDir, geometryNormal, material.roughness ) : iblIrradiance * .3183;')) : s => s;
 /* Streets are lit by more than the sky: sunlit walls and paving throw warm light into the shade. */
-const BOUNCE = 'uSunCol*vec3(1.,.95,.87)*.42*(1.-.85*uNight)*(1.-smoothstep(10.,110.,vHazeW.y))*step(-3.,vHazeW.y)' + (NY ? '' : '*(1.-smoothstep(3000.,3500.,length(vHazeW.xz-vec2(0.,-1400.))))');
+const BOUNCE = 'uSunCol*vec3(1.,.95,.87)*.42*(1.-.85*uNight)*(1.-smoothstep(10.,110.,vHazeW.y))*step(-3.,vHazeW.y)';
 /* Lightning lights everything from its side for a moment. */
 const FLASH = 'uFlash.w*vec3(.62,.72,1.)*(.5+2.6*max(dot((vec4(normal,0.)*viewMatrix).xyz,uFlash.xyz),0.))';
 /* Rain makes a surface darker and smoother, most of all where it faces up. Metal keeps its colour. */
@@ -74,7 +76,7 @@ vec3 skyBase(vec3 d){
   if(uFlash.w>0.) c+=vec3(.42,.52,.85)*uFlash.w*(.16+.75*pow(max(dot(d,uFlash.xyz),0.),5.));
   return d.y<0.?mix(c,uGround,smoothstep(0.,-.25,d.y)):c;
 }
-` + MIST;
+` + (WEAK ? 'float mist(vec3 w,float L){ return 0.; }' : MIST);
 
 /* Distance haze that thins with height and warms towards the sun. */
 const FOG = /* glsl */`
@@ -87,6 +89,8 @@ const FOG = /* glsl */`
 
 /* The eye gets used to blue light in the shade, a picture does not: most of the blue is taken out of the light from the sky. */
 const SHADE = 'reflectedLight.indirectDiffuse*=mix(vec3(1.62,1.30,1.02),vec3(1.08,1.,.96),uNight);';
+const MOVES = new Set(['cars', 'people', 'armour', 'sheet', 'blend', 'gear', 'giant', 'flesh', 'cloth', 'rubble', 'mover']), END = '#include <dithering_fragment>';
+export const moving = mat => { mat.customProgramCacheKey = () => 'moving'; mat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace(END, END + '\ngl_FragColor.a=0.;'); }; return mat; };
 export function haze(mat, key, extra) {
   mat.fog = false;
   mat.customProgramCacheKey = () => key;
@@ -98,7 +102,8 @@ export function haze(mat, key, extra) {
       .replace('#include <lights_physical_fragment>', WET)
       .replace('#include <lights_fragment_begin>', LIGHTS).replace('#include <aomap_fragment>', '#include <aomap_fragment>\n' + SHADE)
       .replace('#include <fog_fragment>', FOG);
-    extra?.(sh);
+    extra?.(sh); sh.fragmentShader = LITE(sh.fragmentShader);
+    if (MOVES.has(key) && !mat.transparent) sh.fragmentShader = sh.fragmentShader.replace(END, END + (key === 'cars' ? '\ngl_FragColor.a=1.-vRun;' : '\ngl_FragColor.a=0.;')); // a parked car stands still
   };
   return mat;
 }
@@ -137,7 +142,7 @@ export class Sky {
 
     this.sun = new THREE.DirectionalLight('#fff', 4);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.mapSize.setScalar(WEAK ? 512 : 1024);
     this.sun.shadow.bias = -0.0004;
     scene.add(this.sun, this.sun.target);
     this.sun.layers.enable(STATIC); this.setShadow(3); this.mid = { half: 45, at: new THREE.Vector3(1e9, 0, 0) };
@@ -148,7 +153,7 @@ export class Sky {
     this.envScene.children[0].frustumCulled = false;
     this.makeClouds();
     const map = n => { const d = new THREE.DepthTexture(n, n, THREE.UnsignedIntType); d.compareFunction = THREE.LessEqualCompare; d.minFilter = d.magFilter = THREE.LinearFilter; return new THREE.WebGLRenderTarget(n, n, { depthTexture: d, format: THREE.RedFormat, generateMipmaps: false }); };
-    this.cityRT = map(matchMedia('(pointer:coarse)').matches ? 3072 : 4096); this.midRT = map(2048); U.uCityMap.value = this.cityRT.depthTexture; U.uMidMap.value = this.midRT.depthTexture;
+    this.cityRT = map(WEAK ? 2048 : matchMedia('(pointer:coarse)').matches ? 3072 : 4096); this.midRT = map(WEAK ? 1024 : 2048); U.uCityMap.value = this.cityRT.depthTexture; U.uMidMap.value = this.midRT.depthTexture;
     for (const t of [this.cityRT, this.midRT]) { renderer.setRenderTarget(t); renderer.clear(); } renderer.setRenderTarget(null);
     this.sunCam = new THREE.OrthographicCamera(); this.sunCam.layers.set(STATIC);
     this.depthMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, fog: false, colorWrite: false });
@@ -164,8 +169,8 @@ export class Sky {
 
   /* Something that stood still has moved: draw the building shadows again. */
   /* The wide map covers the whole of the game's own city; in New York it goes along with the player. */
-  all() { this.before?.(); this.drawMap(this.cityRT, U.uCityM.value, this.wide, NY ? 2600 : 4000, 7600); }
-  wide = new THREE.Vector3(0, 0, NY ? 0 : -1400);
+  all() { this.before?.(); this.drawMap(this.cityRT, U.uCityM.value, this.wide, 2600, 7600); }
+  wide = new THREE.Vector3();
   renew() { this.all(); this.mid.at.set(1e9, 0, 0); }
 
   /* Draw the static world once from the sun, then once around the skyline for reflections. */
@@ -211,12 +216,12 @@ export class Sky {
   /* Keep the suit's shadow window on the suit, snapped to whole texels so edges do not crawl, and renew
      the building shadows around the player once they have left the middle of the last drawing. */
   follow(p, ahead, half) {
-    const q = this.range * 2 / 1024, s = U.uSunDir.value, right = T1.set(0, 1, 0).cross(s).normalize(), up = T2.copy(s).cross(right), t = this.sun.target.position;
+    const q = this.range * 2 / this.sun.shadow.mapSize.x, s = U.uSunDir.value, right = T1.set(0, 1, 0).cross(s).normalize(), up = T2.copy(s).cross(right), t = this.sun.target.position;
     const a = Math.round(p.dot(right) / q) * q, b = Math.round(p.dot(up) / q) * q, d = p.dot(s);
     t.copy(right).multiplyScalar(a).addScaledVector(up, b).addScaledVector(s, d); this.sun.position.copy(t).addScaledVector(s, 1200);
-    if (NY && Math.hypot(p.x - this.wide.x, p.z - this.wide.z) > 900) { this.wide.set(Math.round((p.x + (ahead?.x || 0) * 500) / 100) * 100, 0, Math.round((p.z + (ahead?.z || 0) * 500) / 100) * 100); this.all(); }
+    if (Math.hypot(p.x - this.wide.x, p.z - this.wide.z) > 900) { this.wide.set(Math.round((p.x + (ahead?.x || 0) * 500) / 100) * 100, 0, Math.round((p.z + (ahead?.z || 0) * 500) / 100) * 100); this.all(); }
     T3.copy(p); if (ahead) T3.addScaledVector(ahead, half * 0.4);
-    if (this.mid.half !== half || T3.distanceToSquared(this.mid.at) > (half * 0.17) ** 2) { this.mid.half = half; this.mid.at.copy(T3); U.uMidT.value = Math.max(0.05, half * 2 / 2048 * 1.4); this.drawMap(this.midRT, U.uMidM.value, T3, half, 1600); }
+    if (this.mid.half !== half || T3.distanceToSquared(this.mid.at) > (half * (WEAK ? 0.3 : 0.17)) ** 2) { this.mid.half = half; this.mid.at.copy(T3); U.uMidT.value = Math.max(0.05, half * 2 / this.midRT.width * 1.4); this.drawMap(this.midRT, U.uMidM.value, T3, half, 1600); }
   }
 
   makeClouds() {

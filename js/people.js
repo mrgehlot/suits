@@ -1,11 +1,14 @@
 /* People on the pavements. Up to a few hundred live around the player and are moved on as they fly. Each one is a small
    character with moving arms and legs; the bending is done by the graphics card, the thinking here. */
 import * as THREE from 'three';
+import { WEAK } from './weak.js';
 import data from './crowddata.js';
 import { haze } from './sky.js';
 import { loft, clamp, lerp, damp } from './util.js';
-import { collide, inside, surface, ny, P, street } from './city.js';
+import { collide, dry, hill, inside, lie, surface, ny, P, street } from './city.js';
 import { sfx } from './audio.js';
+import { CITY } from './place.js';
+import { CROWD } from './look-india.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), R = () => Math.random() - 0.5, pick = a => a[Math.random() * a.length | 0], UP = V(0, 1, 0);
 const SKIN = ['#f0c8a8', '#e0ac86', '#c68a5f', '#9c6540', '#6f4630', '#4c2f22'], HAIR = ['#17120f', '#2b1d14', '#4a3220', '#7a5a34', '#b08a4e', '#8a8a88', '#5a2a1c'], TOP = ['#e8e4da', '#1f2a3a', '#7d2f34', '#355c4b', '#c7863a', '#4b5f86', '#26272b', '#b9b2a4', '#8a4f6d', '#d3c04e', '#5c7f8f', '#a33d2c'], LEG = ['#22283a', '#1a1b1f', '#3a4b66', '#5b5346', '#8b8069', '#2f3b34', '#6a6f78'];
@@ -29,13 +32,13 @@ const v3 = a => `vec3(${a.map(x => x.toFixed(4)).join()})`, H = data.piv, pictur
 const material = () => haze(new THREE.MeshStandardMaterial({ roughness: 0.85 }), 'people', sh => {
   picture.value ||= new THREE.TextureLoader().load('tex/crowd.webp', t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true; }); sh.uniforms.uCrowd = picture;
   sh.vertexShader = sh.vertexShader.replace('#include <common>', /* glsl */`#include <common>
-    attribute vec4 aK; attribute vec4 aPose,aTop,aLeg,aWho; varying vec3 vCol,vLoc,vOn; varying float vMat; varying float vArm; flat varying vec3 vTop,vLeg,vSkin; flat varying vec2 vBare;
+    attribute vec4 aK; attribute vec4 aPose,aTop,aLeg,aWho; varying vec3 vCol,vLoc,vOn; varying float vMat; varying float vArm; flat varying vec3 vTop,vLeg,vSkin; flat varying vec2 vBare; flat varying float vCut; // vCut: 0 trousers, 1 kurta, 2 sari; aWho.z holds twice that, and 1 more for a bag
     vec2 rot(vec2 p,float a){ float s=sin(a),c=cos(a); return vec2(c*p.x-s*p.y,s*p.x+c*p.y); }
     void bone(inout vec3 p,inout vec3 n,vec3 c,float ax,float az){ p-=c; p.yz=rot(p.yz,ax); n.yz=rot(n.yz,ax); p.xy=rot(p.xy,az); n.xy=rot(n.xy,az); p+=c; }
     /* where limb k takes a point: legs from hip and knee, arms from shoulder and elbow */
     void act(float k,inout vec3 p,inout vec3 n){
       float g=aPose.y, run=smoothstep(1.,2.,g), G=min(g,1.), limp=aPose.w, up=max(aPose.z,0.), low=max(-aPose.z,0.);
-      if(k>.5&&k<4.5){ float s=k<2.5?-1.:1., f=aPose.x+(s>0.?0.:3.14159); float hip=-sin(f)*mix(.44,.85,run)*G-.12*run*G, kn=(.08+max(cos(f),0.)*mix(.95,1.75,run))*G; vec3 S=vec3(s,1.,1.);
+      if(k>.5&&k<4.5){ float s=k<2.5?-1.:1., f=aPose.x+(s>0.?0.:3.14159); float hip=-sin(f)*mix(.44,.85,run)*G*(aWho.z>1.5?.6:1.)-.12*run*G, kn=(.08+max(cos(f),0.)*mix(.95,1.75,run))*G; vec3 S=vec3(s,1.,1.);
         hip+=-1.55*low+limp*(s>0.?-.5:.25)*(.6+aWho.x); kn+=2.0*low+limp*(s>0.?.9:.35);
         if(mod(k,2.)<.5) bone(p,n,${v3(H.knee)}*S,kn,0.); bone(p,n,${v3(H.hip)}*S,hip,s*.05*limp*4.); }
       if(k>4.5){ float s=k<6.5?-1.:1., f=aPose.x+(s>0.?3.14159:0.); float sh=-sin(f)*mix(.42,.8,run)*G, el=-mix(.18,1.5,run*G)-.1*G, out_=s*mix(.09,.03,aLeg.w); vec3 S=vec3(s,1.,1.);
@@ -50,20 +53,24 @@ const material = () => haze(new THREE.MeshStandardMaterial({ roughness: 0.85 }),
       if(arm>.5){ float s=sign(p.x); p.x=s*(.182+(abs(p.x)-.205)*.80); p.z=.026+(p.z-.026)*.82; return p; }
       if(y<1.5){ p.x*=1.-.16*bell+.07*hips-.13*smoothstep(1.2,1.42,y); p.z=p.z*(1.-.14*bell)+(p.z>0.?.036*bust*smoothstep(.17,.06,abs(abs(p.x)-.07)):-.018*hips); if(y<.8) p.xz=mix(p.xz,vec2(sign(p.x)*.10+(p.x-sign(p.x)*.10)*.86,p.z*.88),smoothstep(.86,.7,y)); }
       else { float j=smoothstep(1.68,1.57,y); p.x*=.95-.10*j; p.z=.06+(p.z-.06)*.95; if(y<1.56) p.x*=.86; } return p; }`)
-    .replace('#include <beginnormal_vertex>', `float mt=aK.w; vec3 rest=figure(position), objectNormal=normal, pp=rest; act(aK.x,pp,objectNormal); if(aK.z>.01){ vec3 p2=rest,n2=normal; act(aK.y,p2,n2); pp=mix(pp,p2,aK.z); objectNormal=normalize(mix(objectNormal,n2,aK.z)); }
+    .replace('#include <beginnormal_vertex>', `float mt=aK.w; vec3 rest=figure(position), objectNormal=normal, pp=rest; vCut=floor(aWho.z*.5+.01); float hem=vCut>1.5?.13:.55;
+      if(vCut>.5&&aK.x>.5&&aK.x<4.5&&mt<2.5&&rest.y>hem){ // cloth round both legs: each leg makes one half of it, so it closes in front and behind
+        float sx=aK.x<2.5?-1.:1., g_=min(aPose.y,1.), th=atan(rest.z,rest.x*sx-.10)*.5, dn=.95-rest.y, W=.185+dn*(vCut>1.5?-.02:.10), D=.125+dn*(vCut>1.5?.05:.12)+dn*.22*g_*abs(sin(aPose.x)); vec3 q_=vec3(sx*cos(th)*W,rest.y,sin(th)*D+.005); float k_=smoothstep(1.0,.88,rest.y)*(1.-.8*max(-aPose.z,0.))*(1.-smoothstep(1.,2.,aPose.y)*.6);
+        vec3 a_=rest, n_=normal; act(aK.x,a_,n_); q_.y+=abs(cos(aPose.x))*.04*g_; pp=mix(a_,q_,k_); objectNormal=normalize(mix(n_,vec3(q_.x/(W*W)*.17,.12,q_.z/(D*D)*.17),k_)); }
+      else act(aK.x,pp,objectNormal); if(aK.z>.01){ vec3 p2=rest,n2=normal; act(aK.y,p2,n2); pp=mix(pp,p2,aK.z); objectNormal=normalize(mix(objectNormal,n2,aK.z)); }
       pp.x*=aWho.y; pp.z*=mix(1.,aWho.y,.6);
-      if((mt>5.5&&mt<6.5&&aLeg.w<.5)||(mt>6.5&&mt<7.5&&aWho.z<.5)||(mt>8.5&&aWho.w<.5)) pp=vec3(0.,-9.,0.);`)
+      if((mt>5.5&&mt<6.5&&aLeg.w<.5)||(mt>6.5&&mt<7.5&&mod(aWho.z,2.)<.5)||(mt>8.5&&aWho.w<.5)) pp=vec3(0.,-9.,0.);`)
     .replace('#include <begin_vertex>', `vec3 transformed=pp; vMat=mt; vLoc=position; vOn=normal; float sk=floor(aTop.w), hr=fract(aTop.w)*10.;
       vec3 skin=sk<.5?vec3(.72,.44,.31):sk<1.5?vec3(.60,.33,.21):sk<2.5?vec3(.45,.22,.12):sk<3.5?vec3(.28,.125,.062):sk<4.5?vec3(.15,.068,.036):vec3(.075,.034,.02);
       vec3 hair=hr<1.?vec3(.010,.008,.007):hr<2.?vec3(.028,.016,.010):hr<3.?vec3(.07,.035,.017):hr<4.?vec3(.17,.095,.038):hr<5.?vec3(.36,.225,.09):hr<6.?vec3(.26):vec3(.10,.028,.012);
       vArm=mix(step(4.5,aK.x),step(4.5,aK.y),aK.z); vTop=aTop.rgb; vLeg=aLeg.rgb; vSkin=skin; vBare=vec2(step(.45,fract(aWho.x*7.3)),step(.80,fract(aWho.x*11.7)));
       vCol=mt<.5?skin:mt<2.5?aTop.rgb:mt<3.5?hair:mt<4.5?mix(vec3(.05,.038,.03),vec3(.6),step(.66,fract(aWho.x*5.1))):mt<6.5?hair:mt<7.5?aLeg.rgb*.5+.02:vec3(.01);`);
-  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uCrowd; varying vec3 vCol,vLoc,vOn; varying float vMat,vArm; flat varying vec3 vTop,vLeg,vSkin; flat varying vec2 vBare;')
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uCrowd; varying vec3 vCol,vLoc,vOn; varying float vMat,vArm; flat varying vec3 vTop,vLeg,vSkin; flat varying vec2 vBare; flat varying float vCut;')
     .replace('#include <color_fragment>', /* glsl */`{ vec3 c=vCol; float ax=abs(vLoc.x), x0=ax>.19?.19+(ax-.19)/(1.-.3*smoothstep(.95,1.3,vLoc.y)):ax; x0*=sign(vLoc.x); bool front=vOn.z>0.; float mt=vMat;
-      if(mt>.5&&mt<2.5){ bool top_=vLoc.y>.985||vArm>.5; mt=top_?1.:2.; c=top_?vTop:vLeg; if(top_?vBare.x>.5&&vArm>.5&&vLoc.y<1.21:vBare.y>.5&&vLoc.y<.555) c=vSkin; }
+      if(mt>.5&&mt<2.5){ bool top_=vLoc.y>(vCut>1.5?.12:vCut>.5?.53:.985)||vArm>.5; mt=top_?1.:2.; c=top_?vTop:vLeg; if(top_?vBare.x>.5&&vArm>.5&&vLoc.y<1.21:vBare.y>.5&&vLoc.y<.555) c=vSkin; if(vCut>1.5&&mt<1.5){ float d_=vLoc.y-1.18-vLoc.x*1.25; if(vArm>.5||vLoc.y>1.02&&d_>.0) c=vArm>.5&&vLoc.y<1.27?vSkin:vTop.gbr*.55; float e_=min(abs(vLoc.y-.16),abs(d_)+step(vLoc.y,1.02)+step(.5,vArm)); c=mix(c,vec3(.62,.40,.10),step(e_,.025)); } }
       if(mt<2.5||mt>3.5&&mt<4.5){ vec2 q=vec2(clamp(x0/.9+.5,.02,.98),clamp(vLoc.y/1.85,.002,.998));
         vec2 uv=front?(vLoc.y>1.56&&ax<.105&&mt<.5?vec2(.6667+(vLoc.x/.22+.5)/3.,(1.81-vLoc.y)/.26*.25+.5):vec2(q.x*.6667,1.-q.y)):vec2(.6667+(1.-q.x)/3.,.5-q.y*.5); uv.y=1.-uv.y;
-        vec3 d=texture2D(uCrowd,uv).rgb; c*=mt<.5?d/vec3(0.512,0.724,0.701):mt<1.5?vec3(mix(1.,dot(d,vec3(.8333)),.9)):mix(vec3(1.),d*2.5,mt>3.?.8:.85); }
+        vec3 d=texture2D(uCrowd,uv).rgb; if(vCut>.5&&mt>.5&&mt<1.5&&vArm<.5) d=mix(vec3(.38)*(.75+.5*vnoise(vec2(vLoc.x*46.+(front?0.:9.),vLoc.y*3.))),d,smoothstep(1.03,1.08,vLoc.y)); /* cloth that hangs in folds */ c*=mt<.5?d/vec3(0.512,0.724,0.701):mt<1.5?vec3(mix(1.,dot(d,vec3(.8333)),.9)):mix(vec3(1.),d*2.5,mt>3.?.8:.85); }
       else if(mt<6.5){ float a=atan(vLoc.x,vLoc.z-.06); c*=.6+.9*vnoise(vec2(a*34.,vLoc.y*5.)); }
       else if(mt<7.5) c*=.75+.5*vnoise(vLoc.xy*vec2(40.,26.))-.35*(1.-smoothstep(.004,.008,abs(vLoc.y-1.2)));
       diffuseColor.rgb=c; }`)
@@ -73,7 +80,7 @@ const material = () => haze(new THREE.MeshStandardMaterial({ roughness: 0.85 }),
 
 export class People {
   constructor(scene, fx) {
-    this.fx = fx; this.N = 240; this.list = []; this.down = 0; this.fear = 0; this.scene = scene; const mat = material();
+    this.fx = fx; this.N = WEAK ? 120 : 240; this.list = []; this.down = 0; this.fear = 0; this.scene = scene; const mat = material();
     this.sets = [[body('near'), 90], [body('mid'), this.N], [body('far'), this.N]].map(([g, n]) => { const at = k => { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(k, a); return a; }, a = { pose: at('aPose'), top: at('aTop'), leg: at('aLeg'), who: at('aWho') }, m = new THREE.InstancedMesh(g, mat, n); m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.receiveShadow = true; m.count = 0; scene.add(m); return { m, a, n }; });
     // a soft dark patch under each person and car near the camera
     this.blob = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, vertexShader: 'varying vec2 vU; void main(){ vU=uv*2.-1.; gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.); }', fragmentShader: 'varying vec2 vU; void main(){ float d=length(vU); gl_FragColor=vec4(0.,0.,0.,.55*smoothstep(1.,.1,d)); }' }), 420); this.blob.frustumCulled = false; this.blob.renderOrder = 2; this.blob.count = 0; scene.add(this.blob);
@@ -81,12 +88,12 @@ export class People {
   }
   clear() { this.list = []; this.down = 0; this.fear = 0; this.draw(V(0, 1e5, 0)); }
   make(x, z, ax, dir) {
-    const c = s => { this.c.set(s); return [this.c.r, this.c.g, this.c.b]; }, fem = Math.random() < 0.5;
-    return { p: V(x, 0, z), v: V(), yaw: ax ? (dir > 0 ? 0 : Math.PI) : dir * Math.PI / 2, ax, dir, side: ax ? x : z, st: 'walk', t: 0, ph: Math.random() * 6, g: 1, arm: 0, limp: 0, hp: 100, slow: 1.05 + Math.random() * 0.55, h: (fem ? 0.93 : 1) * (0.95 + Math.random() * 0.1), top: [...c(pick(TOP)), (Math.random() * SKIN.length | 0) + (Math.random() * HAIR.length | 0) * 0.1 + 0.05], leg: [...c(pick(LEG)), fem && Math.random() < 0.75 ? 1 : 0], w: 0.9 + Math.random() * 0.24, bag: Math.random() < 0.22 ? 1 : 0, id: Math.random(), film: 0, q: new THREE.Quaternion(), wait: 0 };
+    const c = s => { this.c.set(s); return [this.c.r, this.c.g, this.c.b]; }, fem = Math.random() < (CITY.india ? 0.42 : 0.5), IN = CITY.india ? CROWD.wear(fem, pick) : null;
+    return { p: V(x, hill(x, z), z), v: V(), yaw: ax ? (dir > 0 ? 0 : Math.PI) : dir * Math.PI / 2, ax, dir, side: ax ? x : z, st: 'walk', t: 0, ph: Math.random() * 6, g: 1, arm: 0, limp: 0, hp: 100, slow: 1.05 + Math.random() * 0.55, h: (fem ? 0.93 : 1) * (0.95 + Math.random() * 0.1), top: [...c(IN ? IN[1] : pick(TOP)), (IN ? pick(CROWD.skin) : Math.random() * SKIN.length | 0) + (IN ? pick(CROWD.hair) : Math.random() * HAIR.length | 0) * 0.1 + 0.05], leg: [...c(IN ? IN[2] || IN[1] : pick(LEG)), fem && Math.random() < 0.75 ? 1 : 0], w: 0.9 + Math.random() * 0.24, bag: (IN ? 2 * IN[0] : 0) + (Math.random() < (IN?.[0] ? 0.05 : 0.22) ? 1 : 0), id: Math.random(), film: 0, q: new THREE.Quaternion(), wait: 0 };
   }
   /* A free spot on a pavement, `far` metres away or more unless the street is being filled for the first time. */
   spot(c, near, far) {
-    if (ny) { for (let k = 0; k < 14; k++) { const a = Math.random() * 6.283, r = near + (far - near) * Math.sqrt(Math.random()), q = ny.walk.start(c.x + Math.cos(a) * r, c.z + Math.sin(a) * r); if (!q || Math.hypot(q.x - c.x, q.z - c.z) < near * 0.9 || surface(q.x, q.z) !== 0 || inside(q.x, 1, q.z, 0.4)) continue; const o = this.make(q.x, q.z, 1, 1); o.id = q.id; o.way = q.way; ny.walk.aim(o); o.yaw = Math.atan2(o.goal.x - q.x, o.goal.z - q.z); return o; } return null; }
+    if (ny) { for (let k = 0; k < 14; k++) { const a = Math.random() * 6.283, r = near + (far - near) * Math.sqrt(Math.random()), q = ny.walk.start(c.x + Math.cos(a) * r, c.z + Math.sin(a) * r); if (!q || Math.hypot(q.x - c.x, q.z - c.z) < near * 0.9 || !dry(q.x, q.z) || inside(q.x, 1 + hill(q.x, q.z), q.z, 0.4)) continue; const o = this.make(q.x, q.z, 1, 1); o.id = q.id; o.way = q.way; ny.walk.aim(o); o.yaw = Math.atan2(o.goal.x - q.x, o.goal.z - q.z); return o; } return null; }
     for (let k = 0; k < 14; k++) {
       const a = Math.random() * 6.283, r = near + (far - near) * Math.sqrt(Math.random()), ax = Math.random() < 0.5 ? 1 : 0, off = (Math.random() < 0.5 ? 11.3 : -11.3) + R() * 2.2, x0 = c.x + Math.cos(a) * r, z0 = c.z + Math.sin(a) * r, line = v => (Math.floor(v / P) + 0.5) * P + off, x = ax ? line(x0) : x0, z = ax ? z0 : line(z0);
       if (!street(x, z) || surface(x, z) !== 0 || surface(x + 14, z) !== 0 || surface(x, z + 14) !== 0 || surface(x, z + 45) !== 0 || inside(x, 1, z, 0.5)) continue; return this.make(x, z, ax, Math.random() < 0.5 ? 1 : -1);
@@ -103,7 +110,7 @@ export class People {
   update(dt, cam, me, fear) {
     this.cam = cam; const L = this.list, high = cam.y - Math.max(0, surface(cam.x, cam.z)) > 330; if (high && !L.length) return; const c = me.p, first = !L.length;
     if (!high) { let n = first ? this.N : 5; while (L.length < this.N && n-- > 0) { const o = this.spot(c, first ? 6 : 95, 175); if (o) L.push(o); } }
-    const mv = me.v.length(), heroNear = me.p.y < 30; let panic = 0;
+    const mv = me.v.length(), heroNear = me.p.y - hill(me.p.x, me.p.z) < 30; let panic = 0;
     for (let i = L.length; i--;) {
       const o = L[i], dx = c.x - o.p.x, dz = c.z - o.p.z, D = Math.hypot(dx, dz); o.t -= dt;
       if (D > 200 || high && D > 60 || (o.st === 'down' && o.hp <= 0 && o.t < -24 && D > 25)) { L.splice(i, 1); continue; }
@@ -130,11 +137,11 @@ export class People {
           const drift = o.side - (o.ax ? o.p.x : o.p.z); if (Math.abs(drift) > 0.05 && want) yaw += clamp(drift, -1, 1) * 0.5 * (o.ax ? o.dir : -o.dir);
           }
           if (heroNear && D < 26 && mv < 14) { if (o.look === undefined) o.look = Math.random(); if (o.look < 0.55) { want = 0; run = 0; yaw = Math.atan2(dx, dz); o.film = lerp(o.film, o.look < 0.3 ? 1 : 0, damp(5, dt)); if (o.look > 0.45) arm = 0.9; } } else { o.film *= Math.exp(-5 * dt); if (D > 40) o.look = undefined; }
-          if (surface(o.p.x + Math.sin(yaw) * 3, o.p.z + Math.cos(yaw) * 3) !== 0) { if (o.way) ny.walk.turn(o); else o.dir *= -1; }
+          if (!dry(o.p.x + Math.sin(yaw) * 3, o.p.z + Math.cos(yaw) * 3)) { if (o.way) ny.walk.turn(o); else o.dir *= -1; }
         }
         let d = (yaw - o.yaw) % 6.283; if (d > Math.PI) d -= 6.283; if (d < -Math.PI) d += 6.283; o.yaw += d * damp(o.st === 'flee' ? 7 : 5, dt); o.sp = lerp(o.sp ?? want, want, damp(5, dt));
-        if (o.sp > 0.02) { const nx = o.p.x + Math.sin(o.yaw) * o.sp * dt, nz = o.p.z + Math.cos(o.yaw) * o.sp * dt; B.set(nx, 0.9, nz); if (o.st === 'walk' && !o.near) { o.p.x = nx; o.p.z = nz; } else { collide(B, 0.38, N); o.p.x = B.x; o.p.z = B.z; } o.near = o.st !== 'walk'; if (o.st === 'flee' && surface(o.p.x + Math.sin(o.yaw) * 2, o.p.z + Math.cos(o.yaw) * 2) !== 0) o.from.set(o.p.x + Math.sin(o.yaw) * 20, 0, o.p.z + Math.cos(o.yaw) * 20); }
-        o.p.y = 0; if (o.st === 'flee' && inside(o.p.x, 0.9, o.p.z, 0.05)) o.st = 'back';
+        if (o.sp > 0.02) { const nx = o.p.x + Math.sin(o.yaw) * o.sp * dt, nz = o.p.z + Math.cos(o.yaw) * o.sp * dt; B.set(nx, 0.9 + hill(nx, nz), nz); if (o.st === 'walk' && !o.near) { o.p.x = nx; o.p.z = nz; } else { collide(B, 0.38, N); o.p.x = B.x; o.p.z = B.z; } o.near = o.st !== 'walk'; if (o.st === 'flee' && !dry(o.p.x + Math.sin(o.yaw) * 2, o.p.z + Math.cos(o.yaw) * 2)) o.from.set(o.p.x + Math.sin(o.yaw) * 20, 0, o.p.z + Math.cos(o.yaw) * 20); }
+        o.p.y = hill(o.p.x, o.p.z); if (o.st === 'flee' && inside(o.p.x, o.p.y + 0.9, o.p.z, 0.05)) o.st = 'back';
       }
       const g = o.sp > 0.1 && o.st !== 'air' && o.st !== 'down' ? run * clamp(o.sp / (run > 1 ? 3 : 0.9)) : 0; o.g = lerp(o.g, g, damp(8, dt)); o.ph += (o.sp || 0) * dt * 6.283 / (1.42 + 0.95 * clamp(o.g - 1)) / o.h; o.arm = lerp(o.arm, arm, damp(7, dt)); o.limp = lerp(o.limp, limp, damp(limp ? 9 : 4, dt));
     }
@@ -144,14 +151,14 @@ export class People {
     const n = [0, 0, 0], fw = me?.look, o = this.o; let b = 0; const top = Math.min(1, 1);
     for (const x of this.list) {
       const d = x.p.distanceTo(cam), k = d < 34 && n[0] < 90 ? 0 : d < 85 ? 1 : 2; if (fw && d > 25 && (x.p.x - cam.x) * fw.x + (x.p.y - cam.y) * fw.y + (x.p.z - cam.z) * fw.z < 0.3 * d) continue; const s = this.sets[k], i = n[k]++; if (i >= s.n) { n[k]--; continue; }
-      const lying = x.st === 'air' || x.st === 'down'; o.position.copy(x.p); if (lying) { A.set(0, 0.95, 0).applyQuaternion(x.q); o.position.y += (x.st === 'air' ? 0.55 : 0.16); o.position.addScaledVector(A, -1); if (x.st === 'down' && x.hp > 0) o.position.y = lerp(o.position.y, 0, clamp(1 - x.t / 1.2)); o.quaternion.copy(x.q); } else o.rotation.set(0, x.yaw, 0);
+      const lying = x.st === 'air' || x.st === 'down'; o.position.copy(x.p); if (lying) { A.set(0, 0.95, 0).applyQuaternion(x.q); o.position.y += (x.st === 'air' ? 0.55 : 0.16); o.position.addScaledVector(A, -1); if (x.st === 'down' && x.hp > 0) o.position.y = lerp(o.position.y, hill(x.p.x, x.p.z), clamp(1 - x.t / 1.2)); o.quaternion.copy(x.q); } else o.rotation.set(0, x.yaw, 0);
       o.scale.setScalar(x.h * top); o.updateMatrix(); o.matrix.toArray(s.m.instanceMatrix.array, i * 16);
       const z = i * 4, { pose, top: t, leg, who } = s.a; pose.array[z] = x.ph % 6283.185; pose.array[z + 1] = x.g; pose.array[z + 2] = x.arm; pose.array[z + 3] = x.limp; t.array.set(x.top, z); leg.array.set(x.leg, z); who.array[z] = x.id; who.array[z + 1] = x.w; who.array[z + 2] = x.bag; who.array[z + 3] = x.film;
-      if (d < 90 && b < 300 && !(x.st === 'air' && x.p.y > 2)) { o.position.set(x.p.x, 0.03, x.p.z); o.rotation.set(0, lying ? x.lie || 0 : x.yaw, 0); o.scale.set(lying ? 0.55 : 0.42, 1, lying ? 1.05 : 0.42); o.updateMatrix(); this.blob.setMatrixAt(b++, o.matrix); }
+      if (d < 90 && b < 300 && !(x.st === 'air' && x.p.y - hill(x.p.x, x.p.z) > 2)) { o.position.set(x.p.x, 0.03 + hill(x.p.x, x.p.z), x.p.z); lie(o.quaternion, x.p.x, x.p.z, lying ? x.lie || 0 : x.yaw); o.scale.set(lying ? 0.55 : 0.42, 1, lying ? 1.05 : 0.42); o.updateMatrix(); this.blob.setMatrixAt(b++, o.matrix); }
     }
     this.sets.forEach((s, k) => { s.m.count = n[k]; if (n[k]) { s.m.instanceMatrix.needsUpdate = true; for (const q in s.a) s.a[q].needsUpdate = true; } }); this.b = b;
   }
-  shade(x, z, yaw, w, l) { if (this.b >= 420) return; const o = this.o; o.position.set(x, 0.035, z); o.rotation.set(0, yaw, 0); o.scale.set(w, 1, l); o.updateMatrix(); this.blob.setMatrixAt(this.b++, o.matrix); }
+  shade(x, z, yaw, w, l) { if (this.b >= 420) return; const o = this.o; o.position.set(x, 0.035 + hill(x, z), z); lie(o.quaternion, x, z, yaw); o.scale.set(w, 1, l); o.updateMatrix(); this.blob.setMatrixAt(this.b++, o.matrix); }
   done() { this.blob.count = this.b || 0; this.blob.instanceMatrix.needsUpdate = true; }
 }
 const Q = new THREE.Quaternion(), A = V(), B = V(), N = V(), E = new THREE.Euler();

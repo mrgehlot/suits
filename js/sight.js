@@ -6,6 +6,7 @@
       hidden are copied into one buffer for each shape, so the whole town costs one draw for each shape however large it is.
    3. The small things of a building are made up when the player comes near and forgotten when he leaves; fixed seeds bring back the same. */
 import * as THREE from 'three';
+import { WEAK } from './weak.js';
 import { P } from './metro.js';
 
 const BINS = 720, STEP = Math.PI * 2 / BINS, COS = new Float32Array(BINS + 1), SIN = new Float32Array(BINS + 1); for (let k = 0; k <= BINS; k++) { COS[k] = Math.cos(k * STEP); SIN[k] = Math.sin(k * STEP); }
@@ -35,7 +36,7 @@ export class Sight {
     this.scene = scene; this.grid = new Array(HALF * 2 * HALF * 2).fill(null); this.cells = []; this.kinds = {}; this.still = []; this.stale = true; this.at = new THREE.Vector3(1e9, 0, 0); this.dir = new THREE.Vector3(); this.k = 0; this.full = null; this.dressed = new Set(); this.make = null; this.on = true;
     this.fr = new THREE.Frustum(); this.m = new THREE.Matrix4(); this.stats = { hidden: 0, ms: 0 };
   }
-  cell(x, z) { const i = Math.round(x / P) + HALF, j = Math.round(z / P) + HALF; if (i < 0 || j < 0 || i >= HALF * 2 || j >= HALF * 2) return null; const k = j * HALF * 2 + i; let c = this.grid[k]; if (!c) { c = this.grid[k] = { x: (i - HALF) * P, z: (j - HALF) * P, blds: [], top: 12, low: 12, y: 0, k: {}, dress: null, vis: true, seen: true, d: 0 }; this.cells.push(c); } return c; }
+  cell(x, z) { const i = Math.round(x / P) + HALF, j = Math.round(z / P) + HALF; if (i < 0 || j < 0 || i >= HALF * 2 || j >= HALF * 2) return null; const k = j * HALF * 2 + i; let c = this.grid[k]; if (!c) { const up = this.rise ? this.rise((i - HALF) * P, (j - HALF) * P, P * 0.75) : 0; c = this.grid[k] = { x: (i - HALF) * P, z: (j - HALF) * P, blds: [], top: 12 + up, low: 12 + up, y: 0, k: {}, dress: null, vis: true, seen: true, d: 0 }; this.cells.push(c); } return c; }
   /* Can anything standing at street level here be seen? (cars, people) */
   sees(x, z) { const i = Math.round(x / P) + HALF, j = Math.round(z / P) + HALF, c = this.grid[j * HALF * 2 + i]; return !c || c.seen; }
 
@@ -62,7 +63,7 @@ export class Sight {
   dress(c) {
     const bins = new Map(); c.dress = []; for (const b of c.blds) if (!b.state) { b.bare = b.parts.length; this.make(b, (kind, q, m, seed, st, x) => { let l = bins.get(kind); if (!l) bins.set(kind, l = { m: [], d: [], q: [] }); for (let i = 0; i < 16; i++) l.m.push(m[i]); l.d.push(seed, st, x, b.shown || 0); l.q.push(q); b.parts.push(q); }); c.dress.push(b); }
     for (const [kind, l] of bins) { const n = l.q.length, s = c.k[kind] = { n, mt: new List(this, new Float32Array(l.m)), at: new List(this, new Float32Array(l.d)), ao: new List(this, new Float32Array(n)), lazy: true }; l.q.forEach((q, k) => { q.s = { mt: s.mt, at: s.at, ao: s.ao, k }; }); }
-    this.dressed.add(c); this.stale = true;
+    this.extra?.(c); this.dressed.add(c); this.stale = true;
   }
   strip(c) { for (const b of c.dress || []) b.parts.length = b.bare; for (const k in c.k) if (c.k[k].lazy) delete c.k[k]; c.dress = null; this.dressed.delete(c); this.stale = true; }
   /* A fallen building has been put back: make its block up again. */
@@ -85,7 +86,7 @@ export class Sight {
     if (all) for (const s of this.still) s.vis = true; else this.horizon(e, cells); this.was = cells.slice();
     // things that stay put: far enough, near enough, and not behind the skyline. Shadows and reflections still see them (their layers stay on)
     for (const s of this.still) { const d = Math.hypot(Math.max(s.x0 - e.x, 0, e.x - s.x1), Math.max(s.y0 - e.y, 0, e.y - s.y1), Math.max(s.z0 - e.z, 0, e.z - s.z1)) / scale, on = s.vis && d >= s.a && d < s.b; if (on !== s.on) { s.on = on; if (on) s.mesh.layers.enable(0); else s.mesh.layers.disable(0); }
-      s.dist = d; if (s.sizes && on) { let n = s.sizes.length; if (!all && d > 600) { const lim = d / 1400; let lo = 0, hi = n; while (lo < hi) { const m = lo + hi >> 1; s.sizes[m] >= lim ? lo = m + 1 : hi = m; } n = lo; } else if (all) n = s.sizes.length; s.mesh.count = n; } if (s.coarse && on) s.mesh.geometry = d > 900 ? s.coarse : s.shape; if (s.plain && on) s.mesh.material = d > 640 ? s.plain : s.fine; }
+      s.dist = d; if (s.sizes && on) { let n = s.sizes.length; if (!all && d > 600) { const lim = d / (WEAK ? 800 : 1400); let lo = 0, hi = n; while (lo < hi) { const m = lo + hi >> 1; s.sizes[m] >= lim ? lo = m + 1 : hi = m; } n = lo; } else if (all) n = s.sizes.length; s.mesh.count = n; } if (s.coarse && on) { s.mesh.geometry = d > (WEAK ? 400 : 900) ? s.coarse : s.shape; if (WEAK) s.mesh.count = Math.ceil(s.mesh.instanceMatrix.count * (d > 1400 ? 0.35 : d > 700 ? 0.6 : 1)); /* far woods: fewer trees */ } if (s.plain && on) s.mesh.material = d > (WEAK ? 220 : 640) ? s.plain : s.fine; }
     this.fill(e, cells, scale); this.stats.ms = performance.now() - t0;
   }
   /* What is drawn once from the sun has to hold everything. */
